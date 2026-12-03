@@ -27,16 +27,34 @@ Sources read, at dyne `c463b67` (2026-12-01):
 
 ## 1. ROS 2 distribution
 
-Options: a long-term-support (LTS) release.
+Options: a long-term-support (LTS) release. Checked on 2026-12-03 against the ROS 2 release pages, the
+`ros` container images on Docker Hub and the `ros/rosdistro` index (`distribution.yaml` of each release):
 
-| Release | Type | End of life (to be checked) | Note |
-|---|---|---|---|
-| Humble Hawksbill | LTS (2022) | May 2027 | ends soon after work starts |
-| Jazzy Jalisco | LTS (2024) | May 2029 | widely packaged; Ubuntu 24.04 |
-| Lyrical Luth | LTS (2026) | to be checked | newest LTS if released as planned; check container images and packages |
+| Release | Released | End of life | Ubuntu | Container `ros:<release>-ros-base` | `grid_map` released |
+|---|---|---|---|---|---|
+| Humble Hawksbill | 2022-05-23 | May 2027 | 22.04 | yes | yes |
+| Jazzy Jalisco | 2024-05-23 | May 2029 | 24.04 | yes | yes (2.2.2) |
+| Lyrical Luth | 2026-05-22 | May 2031 | 26.04 | yes | **no** (listed for documentation only) |
 
-First recommendation: **Jazzy**, with Lyrical checked as an alternative (availability of the `ros` container image,
-`rclpy`, and the message packages listed below). Not yet checked against the official release pages.
+What the bridge needs is available in both Jazzy and Lyrical: `rclpy`, `common_interfaces` (`sensor_msgs`,
+`nav_msgs`, `diagnostic_msgs`), `launch_testing_ros`, and through rosdep the broker `mosquitto` and the MQTT client
+`python3-paho-mqtt`.
+
+- Humble is left out: it ends six months after work starts.
+- Jazzy is what most current ROS 2 users have (Ubuntu 24.04) and has `grid_map`; it is supported to May 2029.
+- Lyrical is supported two years longer but needs Ubuntu 26.04, and `grid_map` is not released for it yet.
+
+Recommendation: **Jazzy as the primary target, with the same tests also run on Lyrical in CI**, and only packages
+released for both. The bridge is pure Python with standard messages, so a second container job costs little, and
+users on either LTS release can use it. A consequence for point 2: `grid_map_msgs/GridMap` is not used while it is
+missing from Lyrical; the raw distance field uses `sensor_msgs/PointCloud2` or a custom message instead.
+This is a level-1 choice (within the agreed scope); it is asked in issue #2 and the work proceeds on this
+recommendation.
+
+Sources: [ROS 2 releases](https://docs.ros.org/en/jazzy/Releases.html),
+[Lyrical Luth release timeline](https://docs.ros.org/en/lyrical/Releases/lyrical/release-timeline.html),
+[ROS 2 Lyrical Luth released](https://discourse.openrobotics.org/t/ros-2-lyrical-luth-released/55021),
+[ros/rosdistro](https://github.com/ros/rosdistro).
 
 Language: **Python (`rclpy`)** first, since Dyne's PC-side tools and the shape-tile reader are Python; the parsing
 code can then be tested without ROS 2 on Linux, macOS and Windows. C++ only if a measured rate requires it.
@@ -52,7 +70,7 @@ message where a field exists.
 |---|---|---|---|
 | `dyne/node/<id>/status` (retained JSON) | `/diagnostics` | `diagnostic_msgs/DiagnosticArray`, one status per device, `hardware_id` = device number | Drop `mac` and `ip` by default? (no real MAC addresses on ROS 2 logs that may be shared) |
 | `dyne/node/<id>/shape` (binary tiles) assembled into the room | `~/room/occupancy` | `nav_msgs/OccupancyGrid` (φ < 0 occupied, w = 0 unknown) | Threshold and how to treat partly observed cells |
-| same, raw values | `~/room/sdf` | `grid_map_msgs/GridMap` (layers φ, d, w) **or** custom `dyne_ros_msgs/ShapeGrid` **or** `sensor_msgs/PointCloud2` with fields x, y, phi, d, w | GridMap adds a dependency; PointCloud2 is shown by RViz without plugins |
+| same, raw values | `~/room/sdf` | `sensor_msgs/PointCloud2` with fields x, y, phi, d, w **or** custom `dyne_ros_msgs/ShapeGrid` (`grid_map_msgs/GridMap` is not released for Lyrical; see point 1) | PointCloud2 is shown by RViz without plugins |
 | `dyne/node/<id>/field` (JSON, region of the field) | `~/field` | `sensor_msgs/PointCloud2` (x, y, value) | Assemble across devices or one topic per device |
 | `dyne/node/<id>/sensor` | `~/node_<id>/temperature`, `~/node_<id>/humidity`, `~/node_<id>/pressure` | `sensor_msgs/Temperature`, `RelativeHumidity`, `FluidPressure` | Device position for `frame_id` |
 | `dyne/node/<id>/imu` (raw samples) | `~/node_<id>/imu` | `sensor_msgs/Imu` (scaled by `sa`, `sg`) | Time stamps from the synchronised clock |
@@ -103,7 +121,7 @@ change any contract.
 
 ## Next steps
 
-1. Check the release and end-of-life dates and container images for Jazzy and Lyrical; settle point 1.
+1. ~~Check the release and end-of-life dates and container images for Jazzy and Lyrical~~ (done 2026-12-03; point 1 waits for the coordinator).
 2. Draft the pena-meta proposal for the MQTT topics as a contract (point 4).
 3. Fill in the table of point 2 (field names, units, rates) and decide the open questions (level 0 or 1).
 4. Then a first implementation issue: status → `/diagnostics`, with the unit and replay tests.
