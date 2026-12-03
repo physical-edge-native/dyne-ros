@@ -48,8 +48,8 @@ Recommendation: **Jazzy as the primary target, with the same tests also run on L
 released for both. The bridge is pure Python with standard messages, so a second container job costs little, and
 users on either LTS release can use it. A consequence for point 2: `grid_map_msgs/GridMap` is not used while it is
 missing from Lyrical; the raw distance field uses `sensor_msgs/PointCloud2` or a custom message instead.
-This is a level-1 choice (within the agreed scope); it is asked in issue #2 and the work proceeds on this
-recommendation.
+**Decided** (level 1, the coordinator, 2026-12-03 in #2): Jazzy as the primary target, the same tests also on
+Lyrical in CI; only packages released for both. A package that exists for only one is raised in the issue first.
 
 Sources: [ROS 2 releases](https://docs.ros.org/en/jazzy/Releases.html),
 [Lyrical Luth release timeline](https://docs.ros.org/en/lyrical/Releases/lyrical/release-timeline.html),
@@ -107,7 +107,7 @@ Found while reading: **Dyne's MQTT topics and messages are not listed as a contr
 (the table lists the device-to-device wire format, the envelope, the solver interface and the file formats). Once this
 bridge depends on them, they are an interface used by two repositories. This should be proposed on pena-meta
 (a new row, and a row in "Pinned commits" for dyne-ros) before the bridge depends on them; this record does not
-change any contract.
+change any contract. Draft: [`2026-12-04-proposal-mqtt-topics-as-contract.md`](2026-12-04-proposal-mqtt-topics-as-contract.md).
 
 ## 5. Tests without hardware
 
@@ -121,7 +121,8 @@ change any contract.
 
 ## Next steps
 
-1. ~~Check the release and end-of-life dates and container images for Jazzy and Lyrical~~ (done 2026-12-03; point 1 waits for the coordinator).
-2. Draft the pena-meta proposal for the MQTT topics as a contract (point 4).
+1. ~~Check the release and end-of-life dates and container images for Jazzy and Lyrical~~ (done; decided 2026-12-03).
+2. Draft the pena-meta proposal for the MQTT topics as a contract (point 4): drafted in
+   [`2026-12-04-proposal-mqtt-topics-as-contract.md`](2026-12-04-proposal-mqtt-topics-as-contract.md).
 3. Fill in the table of point 2 (field names, units, rates) and decide the open questions (level 0 or 1).
 4. Then a first implementation issue: status → `/diagnostics`, with the unit and replay tests.
