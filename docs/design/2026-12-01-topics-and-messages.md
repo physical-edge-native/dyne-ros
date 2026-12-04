@@ -76,6 +76,47 @@ message where a field exists.
 | `dyne/node/<id>/imu` (raw samples) | `~/node_<id>/imu` | `sensor_msgs/Imu` (scaled by `sa`, `sg`) | Time stamps from the synchronised clock |
 | `dyne/node/<id>/rt`, `rssi`, `dyne/iface/<id>/residual` | `/diagnostics` (key-value pairs) | `diagnostic_msgs/DiagnosticArray` | Whether residuals deserve their own topic |
 
+### 2.1 Topics the device firmware publishes, at the followed commit
+
+Inventory from the firmware source (`node-esp32/main/*.c`, every `dyne_mqtt_pub` call; the prefix `dyne/` is added
+in `dyne_mqtt.c`) at dyne `66bc71f` (2026-12-04). The control-plane document (`docs/2026-09-14-mqtt-control-plane.md`)
+describes `status`, `cfg/<id>/ack`, `field`, `sensor`, `rssi`, `rt` and `iface/<id>/residual`; the others were added later and are described in the firmware comments and in
+`docs/2026-11-13-firmware-nodes.md`, `docs/2026-11-11-timesync-ota.md` and `docs/2026-11-13-pc-pipeline-rl.md`.
+For the bridge, **the firmware source at the followed commit is the reference**; where a document and the source
+differ, the source wins and the difference is noted here.
+
+| Topic under `dyne/` | QoS / retained | Published from | Bridge, first version |
+|---|---|---|---|
+| `node/<id>/status` | 1 / yes (also the broker's last-will message `offline`) | `dyne_mqtt.c`, `main.c`, `dyne_ops.c`, `dyne_node_id.c` | yes: `/diagnostics` |
+| `node/<id>/health` (uptime, reset reason, heap, AP signal, clock) | 0 / no | `dyne_ops.c` | yes: `/diagnostics` |
+| `cfg/<id>/ack` | 1 / no | `main.c`, `node_v2.c` | yes: answer of the configure service |
+| `node/<id>/shape` (binary `DSF1`) | 0 / no | `node_v2.c` (when `shape_every` > 0) | yes: room occupancy and distance field |
+| `node/<id>/sensor` (temperature, humidity, pressure) | 0 / no | `sensors.c` | yes: `sensor_msgs` |
+| `node/<id>/imu` (raw samples) | 0 / no | `dyne_imu.c` | yes: `sensor_msgs/Imu` |
+| `node/<id>/imu_fused` | 0 / no | `node_v2.c` | later |
+| `node/<id>/field` (1D), `node/<id>/field2d` | 0 / no | `main.c`, `node_v2.c` | later: `PointCloud2` |
+| `node/<id>/rt`, `node/<id>/perf` | 0 / no | `main.c`, `node_v2.c` | later: `/diagnostics` |
+| `node/<id>/tsync` (clock synchronisation) | 0 / no | `dyne_timesync.c` | later: `/diagnostics` |
+| `node/<id>/rssi` | 0 / no | `rssi.c` | no by default: carries other devices' MAC addresses |
+| `node/<id>/range`, `node/<id>/range_fed` (distance-sensor frames) | 0 or 1 / no | `dyne_range.c` | later: `sensor_msgs/Range` or `LaserScan` |
+| `node/<id>/sense`, `node/<id>/sense/ack` | 0, 1 / no | `dyne_range.c`, `dyne_imu.c` | later |
+| `node/<id>/innov` (assimilation innovation) | 0 / no | `main.c` | later |
+| `iface/<id>/residual` | 0 / no | `main.c` | later |
+| `node/<id>/ota`, `node/<id>/id/ack` | 1 / no | `dyne_ops.c`, `dyne_node_id.c` | no: firmware update and numbering are left to Dyne's own tools |
+
+The devices subscribe to `dyne/cfg/<id>`, `dyne/ctl/all` and `dyne/ctl/<id>` (`dyne_mqtt.c`).
+
+Points to handle in the bridge (none needs a change in Dyne):
+
+- **Which number is `<id>`.** Most topics use the device number (`dyne_node_id()`), but `field`, `field2d`, `rt`,
+  `perf`, `shape` and `innov` use the region number from the configuration (`node.idx`). They are normally equal;
+  the bridge keys devices by the topic's number and reports the `idx` field of `status` next to it.
+- **`status` has more fields than documented.** The `online` message also carries the chip, firmware version, boot
+  partition, reset reason, solver, `id_src` and `up_s`; the other states carry `up_s`. The bridge passes unknown
+  fields through as key-value pairs instead of rejecting them.
+- **MAC and IP addresses** appear in `status` (`online`) and `rssi`. The bridge drops them by default (a parameter
+  can keep them on a private network), so recordings and logs made from ROS 2 do not carry them.
+
 Bit-exactness: values copied from a message (f32 shape values, JSON numbers written with 17 significant digits)
 must reach the ROS 2 message unchanged; the test compares them bit for bit. Derived values (occupancy) are tested
 against a reference computed from the same input.
@@ -103,6 +144,12 @@ The bridge reads Dyne's MQTT messages; it does not need Dyne's code. Options:
 First recommendation: **(b)**, which keeps the bridge free of Dyne's build while making the followed version explicit;
 moving the commit is its own issue and pull request (`cross-repo`), as for other pins.
 
+**Followed commit for now: dyne `66bc71f`** (`66bc71f09e5f8c1c8b60175b58383cd62861baf0`, 2026-12-04). As the
+coordinator advised in #2 (2026-12-03), the bridge is built and tested against this fixed commit while
+pena-meta#54 (whether to list the MQTT messages in `contracts.md`) waits for the maintainer. The MQTT definitions
+read in this record did not change between `c463b67` and `66bc71f`. The first implementation pull request adds the
+file `DYNE_COMMIT` with this hash.
+
 Found while reading: **Dyne's MQTT topics and messages are not listed as a contract in pena-meta `contracts.md`**
 (the table lists the device-to-device wire format, the envelope, the solver interface and the file formats). Once this
 bridge depends on them, they are an interface used by two repositories. This should be proposed on pena-meta
@@ -124,5 +171,6 @@ change any contract. Draft: [`2026-12-04-proposal-mqtt-topics-as-contract.md`](2
 1. ~~Check the release and end-of-life dates and container images for Jazzy and Lyrical~~ (done; decided 2026-12-03).
 2. Draft the pena-meta proposal for the MQTT topics as a contract (point 4): drafted in
    [`2026-12-04-proposal-mqtt-topics-as-contract.md`](2026-12-04-proposal-mqtt-topics-as-contract.md).
-3. Fill in the table of point 2 (field names, units, rates) and decide the open questions (level 0 or 1).
+3. Fill in the table of point 2: inventory of the firmware topics done (section 2.1); field names, units and rates of
+   the first-version topics remain.
 4. Then a first implementation issue: status → `/diagnostics`, with the unit and replay tests.
