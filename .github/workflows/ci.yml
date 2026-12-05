@@ -21,6 +21,37 @@ jobs:
         shell: bash
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - run: bash scripts/ci-check.sh
-  # A ROS 2 job (colcon build and test in a ROS 2 container, Linux only) will be added
-  # together with the package; see the design record of issue #2.
+
+  ros2:
+    # ROS 2 builds and tests in the official containers, Linux only (design record of #2:
+    # Jazzy is the primary target, Lyrical is tested too).
+    name: ros2 (${{ matrix.distro }})
+    strategy:
+      fail-fast: false
+      matrix:
+        distro: [jazzy, lyrical]
+    runs-on: ubuntu-latest
+    container: ros:${{ matrix.distro }}-ros-base
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install dependencies
+        run: |
+          apt-get update
+          rosdep update --rosdistro ${{ matrix.distro }}
+          rosdep install -y --rosdistro ${{ matrix.distro }} --from-paths dyne_ros --ignore-src
+      - name: Build
+        run: |
+          source /opt/ros/${{ matrix.distro }}/setup.bash
+          colcon build --base-paths dyne_ros
+      - name: Test
+        run: |
+          source /opt/ros/${{ matrix.distro }}/setup.bash
+          colcon test --base-paths dyne_ros --event-handlers console_direct+
+          colcon test-result --verbose

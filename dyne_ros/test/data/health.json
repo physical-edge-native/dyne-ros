@@ -1,0 +1,1 @@
+{"up_s":600,"reset":"poweron","boot":3,"prev_up_s":0,"heap":120000,"heap_min":98000,"largest":64000,"ap_rssi":-48,"busy":false,"ts_us":1764950000123456,"sync":{"ok":true,"offset_us":-12,"drift_ppm":3.250,"pps":{"en":false,"n":0}},"hist":[1,2,3]}
