@@ -1,0 +1,21 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>dyne_ros</name>
+  <version>0.0.0</version>
+  <description>Bridge from Dyne's MQTT messages to ROS 2 topics and services (PC side only).</description>
+  <maintainer email="noreply@physical-edge-native.invalid">The Physical-Edge Native contributors</maintainer>
+  <license>MIT</license>
+  <license>Apache-2.0</license>
+  <url type="repository">https://github.com/physical-edge-native/dyne-ros</url>
+
+  <exec_depend>rclpy</exec_depend>
+  <exec_depend>diagnostic_msgs</exec_depend>
+  <exec_depend>python3-paho-mqtt</exec_depend>
+
+  <test_depend>python3-pytest</test_depend>
+
+  <export>
+    <build_type>ament_python</build_type>
+  </export>
+</package>
