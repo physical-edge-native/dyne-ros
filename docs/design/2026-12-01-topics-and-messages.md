@@ -69,8 +69,8 @@ message where a field exists.
 | Dyne topic | ROS 2 topic (draft) | Type (draft) | Open question |
 |---|---|---|---|
 | `dyne/node/<id>/status` (retained JSON) | `/diagnostics` | `diagnostic_msgs/DiagnosticArray`, one status per device, `hardware_id` = device number | Drop `mac` and `ip` by default? (no real MAC addresses on ROS 2 logs that may be shared) |
-| `dyne/node/<id>/shape` (binary tiles) assembled into the room | `~/room/occupancy` | `nav_msgs/OccupancyGrid` (φ < 0 occupied, w = 0 unknown) | Threshold and how to treat partly observed cells |
-| same, raw values | `~/room/sdf` | `sensor_msgs/PointCloud2` with fields x, y, phi, d, w **or** custom `dyne_ros_msgs/ShapeGrid` (`grid_map_msgs/GridMap` is not released for Lyrical; see point 1) | PointCloud2 is shown by RViz without plugins |
+| `dyne/node/<id>/shape` (binary tiles) assembled into the room | `~/room/occupancy` | `nav_msgs/OccupancyGrid` (φ < 0 occupied, w = 0 unknown) | settled in section 2.2 |
+| same, raw values | `~/room/sdf` | `sensor_msgs/PointCloud2` with fields x, y, z, phi, d, w (`grid_map_msgs/GridMap` is not released for Lyrical; see point 1) | settled in section 2.2: no custom message needed |
 | `dyne/node/<id>/field` (JSON, region of the field) | `~/field` | `sensor_msgs/PointCloud2` (x, y, value) | Assemble across devices or one topic per device |
 | `dyne/node/<id>/sensor` | `~/node_<id>/temperature`, `~/node_<id>/humidity`, `~/node_<id>/pressure` | `sensor_msgs/Temperature`, `RelativeHumidity`, `FluidPressure` | Device position for `frame_id` |
 | `dyne/node/<id>/imu` (raw samples) | `~/node_<id>/imu` | `sensor_msgs/Imu` (scaled by `sa`, `sg`) | Time stamps from the synchronised clock |
@@ -116,6 +116,53 @@ Points to handle in the bridge (none needs a change in Dyne):
   fields through as key-value pairs instead of rejecting them.
 - **MAC and IP addresses** appear in `status` (`online`) and `rssi`. The bridge drops them by default (a parameter
   can keep them on a private network), so recordings and logs made from ROS 2 do not carry them.
+
+### 2.2 Room shape: tiles to an occupancy grid and a point cloud
+
+Sources at dyne `66bc71f`: the tile format in `docs/2026-11-13-pc-pipeline-rl.md` §5.2 and `scripts/dyne_shape_msg.py`;
+the firmware sender in `node-esp32/main/node_v2.c` (`mode.shape_every`, default every 15 steps, about once a second);
+the PC-side assembly in `scripts/twin_live.py` (`assemble`); the solid/free rule in `crates/dyne-export/src/walls.rs`
+(`SolidRule`).
+
+**Reading a tile.** A `DSF1` message has a 52-byte little-endian header (version 1, encoding 1 = three f32 planes,
+region number, step, synchronised time stamp in µs, region origin `ix0, iy0` and size `nx, ny` in grid points, whole
+grid size `gnx, gny` or 0, spacing `h` and grid origin `x0, y0` in metres, CRC-32 of the body) and a body of
+`φ`, `d`, `w` as `nx·ny` f32 each, point `k = j·nx + i`. The bridge rejects a tile whose magic, version, encoding,
+header length, body length or CRC-32 does not match, and counts the rejections in `/diagnostics`.
+
+**Assembling.** As `twin_live.py` does: keep the latest tile per region; the whole grid is the largest of `gnx`
+(`gny`) and `ix0 + nx` (`iy0 + ny`) over the tiles; all tiles must share `h`, `x0`, `y0` (else the tile is
+rejected and reported); points not covered by any tile have `w = 0`. The bridge also keeps each tile's step, time
+stamp and arrival time, and reports a region as stale in `/diagnostics` when no tile arrived for a set time
+(parameter, default 5 s).
+
+**Occupancy (`nav_msgs/OccupancyGrid`, topic `~/room/occupancy`).** The same rule as Dyne's exports
+(`SolidRule`): a point is *observed* when `w > min_weight` (default 0); an observed point is occupied when `φ < 0`.
+
+| Point | Cell value |
+|---|---|
+| observed, `φ < 0` | 100 |
+| observed, `φ ≥ 0` | 0 |
+| not observed | -1 (unknown), or 100 with parameter `unobserved: occupied` (as Dyne's USD and MJCF exports do by default) |
+
+Geometry: each grid point stands for the square cell of one spacing around it (as in `docs-site/connect.md`), so
+`info.resolution = h`, `info.width = gnx`, `info.height = gny`, and `info.origin` = `(x0 − h/2, y0 − h/2, 0)`
+with identity orientation, in frame `dyne_room`. Row-major data with x fastest matches `k = j·nx + i`. Published
+with a transient-local ("latched") profile, as map servers do, at most once per `publish_period` (default 1 s) and
+only when a new tile arrived.
+
+Unknown by default (instead of occupied) because ROS 2 tools (RViz, navigation) distinguish unknown cells
+themselves; a user who wants Dyne's export behaviour sets the parameter. Level-0 choice, recorded here.
+
+**Raw values (`sensor_msgs/PointCloud2`, topic `~/room/sdf`).** One point per grid point with fields `x`, `y`, `z`
+(= 0), `phi`, `d`, `w`, all `FLOAT32`. `phi`, `d`, `w` are the tile's f32 values copied without conversion, so they
+are bit-exact with the MQTT message; `x = x0 + i·h`, `y = y0 + j·h` are computed in f64 and rounded to f32 (not
+bit-exact by nature; within half an f32 unit of the f64 value). Points not covered by any tile are left out,
+so the cloud holds no NaN values (`is_dense = true`, `height = 1`).
+
+**Tests (without hardware).** Tiles made with the same layout as `dyne_shape_msg.pack` (written here, not imported
+from Dyne): a corrupted byte is rejected; two tiles assemble into the expected grid; occupancy cells match the rule
+above on a hand-made 4 × 3 grid; `phi`, `d`, `w` in the point cloud equal the tile's bytes.
 
 Bit-exactness: values copied from a message (f32 shape values, JSON numbers written with 17 significant digits)
 must reach the ROS 2 message unchanged; the test compares them bit for bit. Derived values (occupancy) are tested
