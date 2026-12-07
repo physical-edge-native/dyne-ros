@@ -170,13 +170,47 @@ against a reference computed from the same input.
 
 ## 3. Services
 
-| Service (draft) | Writes | Type |
-|---|---|---|
-| `~/configure` | `dyne/cfg/<id>` (retained), waits for `dyne/cfg/<id>/ack` | custom `dyne_ros_msgs/Configure`: device number, configuration as JSON text; returns ok, generation, CRC-32 or error |
-| `~/control` | `dyne/ctl/all` or `dyne/ctl/<id>` | custom `dyne_ros_msgs/Control`: device number (or all), command (`start`, `stop`, `report`, `reboot`) |
+Sources at dyne `66bc71f`: `docs/2026-09-14-mqtt-control-plane.md` §2.1–2.3 and §3.6 (generation number `gen`);
+`node-esp32/main/main.c` (`on_cfg`, `on_ctl`) and `node_v2.c` (`dyne_v2_on_cfg`) for what the firmware actually
+answers.
 
-The configuration is passed as Dyne's JSON text, unchanged, so the bridge does not define a second configuration
-format. Typed fields can be added later if users need them.
+**What the devices do.** A device subscribes to `dyne/cfg/<id>` (retained, QoS 1), `dyne/ctl/all` and
+`dyne/ctl/<id>` (QoS 1). For every configuration it receives it publishes `dyne/cfg/<id>/ack`:
+`{"ok":true,"idx":…,"gen":…,"crc32":"0x…"}` (the newer solver path adds `"wire":2`) or
+`{"ok":false,"idx":…,"err":"…"}`, and on acceptance also `status` = `configured` with `gen`. `crc32` is the CRC-32
+of the payload bytes as received. `gen` is a generation number that Dyne's tools set (increasing; UNIX seconds) and
+the device echoes; it is 0 when the configuration has none. Control commands get no acknowledgement of their own;
+their effect shows in `status` (`start` → `running`, then `done`; `start` without a configuration → `err`;
+`stop` ends the run). Commands the firmware accepts:
+`start`, `stop`, `report`, `reboot`, `health`, `timesync`, `range`, `pan`, `imu`, `node_id`, `ota_fw`, `ota_actor`,
+`actor_rollback`.
+
+**Services** (types in a small package `dyne_ros_msgs`, since no standard service carries a JSON text and a device
+number; the all-device commands use the standard `std_srvs/Trigger`):
+
+| Service | Type | Writes | Returns when |
+|---|---|---|---|
+| `~/configure` | `dyne_ros_msgs/srv/Configure`: `int32 device`, `string config_json`, `float32 timeout` → `bool accepted`, `uint32 gen`, `string crc32`, `bool crc_matches`, `string error` | `dyne/cfg/<device>` retained, QoS 1, payload bytes exactly as given | the device's `ack` arrives (or the timeout, default 5 s, passes: `accepted = false`, `error = "timeout"`) |
+| `~/control` | `dyne_ros_msgs/srv/Control`: `int32 device` (−1 = all), `string command_json` → `bool sent`, `string error` | `dyne/ctl/<device>` or `dyne/ctl/all`, QoS 1 | the broker has acknowledged the publish |
+| `~/start`, `~/stop`, `~/report` | `std_srvs/srv/Trigger` | `dyne/ctl/all` with `{"cmd":"start"}` etc. | the broker has acknowledged the publish |
+
+- **The payload is not rewritten.** The configuration and command are Dyne's JSON text, passed unchanged, so the
+  bridge does not define a second configuration format, and `crc_matches` compares the device's `crc32` with the
+  CRC-32 of the bytes the bridge sent. The bridge does not add `gen`; the caller sets it as Dyne's tools do.
+- **Only the matching answer counts.** `~/configure` takes the first `ack` on `dyne/cfg/<device>/ack` after its
+  publish; one call per device at a time (a second call for the same device waits).
+- **Commands left out of `~/start`/`~/stop`/`~/report`:** `reboot` and the sensor commands need `~/control`.
+  The firmware-update and numbering commands (`ota_fw`, `ota_actor`, `actor_rollback`, `node_id`) are refused by
+  `~/control` (`error = "not offered by the bridge"`), as their topics are left to Dyne's own tools
+  (section 2.1).
+- **Off by default.** These services change real devices, so they are created only when the parameter
+  `enable_services` is true; by default the bridge only reads. Level-0 choice, recorded here.
+- **Waiting for an effect** (for example until every device reports `running` after `start`) is left to the caller,
+  who sees `status` on `/diagnostics`; a helper can be added later if needed.
+
+**Tests without hardware.** A fake device in the test (a small MQTT client) answers `ack` as the firmware does,
+including a rejection and a silent device (timeout); the test checks the retained payload bytes, `crc_matches`,
+the refusal of the firmware-update commands, and that no service exists when `enable_services` is false.
 
 ## 4. Which Dyne version the bridge follows
 
