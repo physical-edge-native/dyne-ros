@@ -72,8 +72,8 @@ message where a field exists.
 | `dyne/node/<id>/shape` (binary tiles) assembled into the room | `~/room/occupancy` | `nav_msgs/OccupancyGrid` (φ < 0 occupied, w = 0 unknown) | settled in section 2.2 |
 | same, raw values | `~/room/sdf` | `sensor_msgs/PointCloud2` with fields x, y, z, phi, d, w (`grid_map_msgs/GridMap` is not released for Lyrical; see point 1) | settled in section 2.2: no custom message needed |
 | `dyne/node/<id>/field` (JSON, region of the field) | `~/field` | `sensor_msgs/PointCloud2` (x, y, value) | Assemble across devices or one topic per device |
-| `dyne/node/<id>/sensor` | `~/node_<id>/temperature`, `~/node_<id>/humidity`, `~/node_<id>/pressure` | `sensor_msgs/Temperature`, `RelativeHumidity`, `FluidPressure` | Device position for `frame_id` |
-| `dyne/node/<id>/imu` (raw samples) | `~/node_<id>/imu` | `sensor_msgs/Imu` (scaled by `sa`, `sg`) | Time stamps from the synchronised clock |
+| `dyne/node/<id>/sensor` | `~/node_<id>/temperature`, `~/node_<id>/humidity`, `~/node_<id>/pressure` | `sensor_msgs/Temperature`, `RelativeHumidity`, `FluidPressure` | settled in section 2.3 (device position left to a static transform) |
+| `dyne/node/<id>/imu` (raw samples) | `~/node_<id>/imu` | `sensor_msgs/Imu` (scaled by `sa`, `sg`) | settled in section 2.3 |
 | `dyne/node/<id>/rt`, `rssi`, `dyne/iface/<id>/residual` | `/diagnostics` (key-value pairs) | `diagnostic_msgs/DiagnosticArray` | Whether residuals deserve their own topic |
 
 ### 2.1 Topics the device firmware publishes, at the followed commit
@@ -163,6 +163,51 @@ so the cloud holds no NaN values (`is_dense = true`, `height = 1`).
 **Tests (without hardware).** Tiles made with the same layout as `dyne_shape_msg.pack` (written here, not imported
 from Dyne): a corrupted byte is rejected; two tiles assemble into the expected grid; occupancy cells match the rule
 above on a hand-made 4 × 3 grid; `phi`, `d`, `w` in the point cloud equal the tile's bytes.
+
+### 2.3 Point sensors and IMU samples
+
+Sources at dyne `66bc71f`: `node-esp32/main/sensors.c` and `dyne_imu.c` (what is sent), `docs/2026-11-13-firmware-nodes.md`
+§5.3, `docs/2026-11-11-timesync-ota.md` (the synchronised clock), and `scripts/imu_log.py` (Dyne's own conversion of
+IMU samples to SI units).
+
+**Time stamps.** Devices carry a synchronised clock in µs since 1970-01-01, referenced to the PC's time server; it
+reads 0 before the first synchronisation. ROS 2 time is also counted from 1970, so the bridge uses the device's
+synchronised time as `header.stamp` when it is non-zero, and the PC's receive time otherwise (and counts such
+messages in `/diagnostics`). Frames: `dyne_node_<id>` for point sensors and `dyne_node_<id>_imu` for the IMU; where a
+device sits in `dyne_room` is not in its messages, so the transform is left to the user (a static transform) for now.
+
+**`dyne/node/<id>/sensor`** — `{"t_ms","ts_us","kind":"dht20"|"bme280","temp_c","temp_c_raw","rh"[,"pres_hpa"]}`
+with two decimals, or `{"t_ms","ts_us","kind","err"}` on a failed read; period `mode.sensor_period_ms`.
+
+| Field | ROS 2 topic | Type and conversion |
+|---|---|---|
+| `temp_c` (calibrated) | `~/node_<id>/temperature` | `sensor_msgs/Temperature`, °C as given |
+| `rh` [%] | `~/node_<id>/humidity` | `sensor_msgs/RelativeHumidity`, fraction = `rh / 100` |
+| `pres_hpa` [hPa] | `~/node_<id>/pressure` | `sensor_msgs/FluidPressure`, Pa = `pres_hpa × 100` |
+| `temp_c_raw`, `kind`, `t_ms`, `err` | `/diagnostics` | key-value pairs; a read error is a WARN entry |
+
+Variances are 0 ("unknown"). The temperature is the float64 nearest to the decimal text, as any JSON reader gives;
+humidity and pressure involve one division or multiplication in float64, so the test compares them with exactly that
+operation on the same text.
+
+**`dyne/node/<id>/imu`** — one message per FIFO read (default every 100 ms at 104 Hz, about ten samples):
+`{"seq","odr","fs_g","fs_dps","sa","sg","synced","us_per_tick","fit_resid_us","ovr","orphan","s":[[t_us,t_loc,ax,ay,az,gx,gy,gz],…]}`,
+where `ax…gz` are the sensor's raw signed 16-bit values, `sa` is g per unit and `sg` degrees per second per unit.
+
+- One `sensor_msgs/Imu` per sample on `~/node_<id>/imu`, in the order of `s`.
+- Conversion exactly as Dyne's `scripts/imu_log.py`: acceleration = raw × (`sa` × 9.80665) m/s², angular velocity =
+  raw × (`sg` × π/180) rad/s, in float64 with the factor computed first. The bridge's values are therefore bit-exact
+  with Dyne's own logger; the test checks this.
+- No orientation: `orientation_covariance[0] = −1` (the ROS convention for "not provided"); other covariances 0.
+- Stamp: `t_us` when non-zero; otherwise the receive time shifted back by the difference of `t_loc` to the batch's
+  last sample, so that the spacing between samples is kept.
+- `seq`, `odr`, ranges, `synced`, clock fit, `ovr` (FIFO overruns) and `orphan` go to `/diagnostics`.
+- Axes are the sensor chip's own; Dyne's analysis assumes all boards mounted the same way, and the bridge does not
+  rotate them.
+
+**Tests (without hardware).** Hand-written payloads in the firmware's format: a DHT20 and a BME280 reading and a read
+error; an IMU batch with synced and unsynced samples, compared with the `imu_log.py` formula and with the expected
+stamps.
 
 Bit-exactness: values copied from a message (f32 shape values, JSON numbers written with 17 significant digits)
 must reach the ROS 2 message unchanged; the test compares them bit for bit. Derived values (occupancy) are tested
