@@ -48,7 +48,7 @@ done
 if [ -z "$PY" ]; then
   err "no Python found for the conversion tests"
 else
-  (cd dyne_ros && "$PY" -m unittest discover -s test -p 'test_status.py') || err "conversion tests failed"
+  (cd dyne_ros && "$PY" -m unittest discover -s test -p 'test_*.py') || err "conversion tests failed"
 fi
 
 [ "$fail" = 0 ] || exit 1

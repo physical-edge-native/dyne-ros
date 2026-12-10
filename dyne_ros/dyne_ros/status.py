@@ -46,19 +46,23 @@ class DeviceStatus:
     """One diagnostic entry for one device."""
 
     device: int
-    kind: str  # "status" or "health"
+    kind: str  # "status", "health", or "room" (the assembled room shape; device is then -1)
     level: int
     message: str
     values: list[tuple[str, str]] = field(default_factory=list)
 
     @property
     def name(self) -> str:
+        if self.kind == "room":
+            return "dyne/room"
         if self.kind == "status":
             return f"dyne/node/{self.device}"
         return f"dyne/node/{self.device}/{self.kind}"
 
     @property
     def hardware_id(self) -> str:
+        if self.kind == "room":
+            return "dyne-room"
         return f"dyne-node-{self.device}"
 
 
