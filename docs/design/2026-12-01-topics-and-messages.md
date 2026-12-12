@@ -195,9 +195,10 @@ operation on the same text.
 where `ax…gz` are the sensor's raw signed 16-bit values, `sa` is g per unit and `sg` degrees per second per unit.
 
 - One `sensor_msgs/Imu` per sample on `~/node_<id>/imu`, in the order of `s`.
-- Conversion exactly as Dyne's `scripts/imu_log.py`: acceleration = raw × (`sa` × 9.80665) m/s², angular velocity =
-  raw × (`sg` × π/180) rad/s, in float64 with the factor computed first. The bridge's values are therefore bit-exact
-  with Dyne's own logger; the test checks this.
+- Conversion as Dyne's `scripts/imu_log.py`: acceleration = raw × (`sa` × 9.80665) m/s², angular velocity =
+  raw × ((`sg` × π) / 180) rad/s, in float64 with the factor computed first and in this order (rule R3 in section 4.1).
+  The bridge's values are therefore bit-exact with the values `imu_log.py` computes before it formats them; its CSV
+  files hold them rounded to 6 (acceleration) and 7 (angular velocity) decimals. The test checks the unrounded values.
 - No orientation: `orientation_covariance[0] = −1` (the ROS convention for "not provided"); other covariances 0.
 - Stamp: `t_us` when non-zero; otherwise the receive time shifted back by the difference of `t_loc` to the batch's
   last sample, so that the spacing between samples is kept.
@@ -281,6 +282,25 @@ Found while reading: **Dyne's MQTT topics and messages are not listed as a contr
 bridge depends on them, they are an interface used by two repositories. This should be proposed on pena-meta
 (a new row, and a row in "Pinned commits" for dyne-ros) before the bridge depends on them; this record does not
 change any contract. Draft: [`2026-12-04-proposal-mqtt-topics-as-contract.md`](2026-12-04-proposal-mqtt-topics-as-contract.md).
+
+### 4.1 Rules copied from Dyne's PC-side code
+
+The bridge reads only what the device firmware sends, but four rules come from Dyne's PC-side code. That code is
+expected to move to a separate repository for the digital twin (named biot; pena-meta decision
+`2026-12-11-dyne-as-partitioning-library.md`), while the firmware stays in dyne. As the coordinator advised in #15,
+the rules are written here with their source, so the bridge depends on dyne only; when biot exists, a follow-up issue
+checks whether any of them changed. Source: dyne `66bc71f`; "blob" is the git object id of the file at that commit.
+
+| Rule | Source file (blob) | The rule |
+|---|---|---|
+| R1 tile format | `scripts/dyne_shape_msg.py` (`9d028513d1ad`), `docs/2026-11-13-pc-pipeline-rl.md` §5.2 (`adbe219d8264`) | section 2.2, "Reading a tile"; the firmware (`node-esp32/main/node_v2.c`) sends the same layout |
+| R2 assembly | `scripts/twin_live.py` `assemble` (`49191d4496bb`) | latest tile per region; whole grid = max(`gnx`, `ix0 + nx`) by max(`gny`, `iy0 + ny`); every tile's `h`, `x0`, `y0` within 1e-6 of the first; uncovered points have `w = 0` |
+| R3 IMU units | `scripts/imu_log.py` (`6ea7142dbdd0`) | `sa_si = float(sa) * 9.80665`; `sg_si = float(sg) * math.pi / 180.0`; value = raw × factor |
+| R4 solid or free | `crates/dyne-export/src/walls.rs` `Shape::solid`, `SolidRule` (`692a45d59aaa`) | observed = `w > min_weight` (default 0); observed → solid when `phi < 0.0`; not observed → `unobserved_solid` (default true in Dyne; the bridge maps it to "unknown" unless `unobserved_occupied`, section 2.2) |
+
+R1 is defined by what the firmware sends and stays with dyne (the coordinator in #15; pena-meta#54 keeps dyne as
+the owner of the MQTT messages). R4 belongs to the environment-export contract, whose owner is to move; when it
+moves, this table names the new source.
 
 ## 5. Tests without hardware
 
