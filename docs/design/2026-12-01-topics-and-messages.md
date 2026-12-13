@@ -69,11 +69,11 @@ message where a field exists.
 | Dyne topic | ROS 2 topic (draft) | Type (draft) | Open question |
 |---|---|---|---|
 | `dyne/node/<id>/status` (retained JSON) | `/diagnostics` | `diagnostic_msgs/DiagnosticArray`, one status per device, `hardware_id` = device number | Drop `mac` and `ip` by default? (no real MAC addresses on ROS 2 logs that may be shared) |
-| `dyne/node/<id>/shape` (binary tiles) assembled into the room | `~/room/occupancy` | `nav_msgs/OccupancyGrid` (φ < 0 occupied, w = 0 unknown) | Threshold and how to treat partly observed cells |
-| same, raw values | `~/room/sdf` | `sensor_msgs/PointCloud2` with fields x, y, phi, d, w **or** custom `dyne_ros_msgs/ShapeGrid` (`grid_map_msgs/GridMap` is not released for Lyrical; see point 1) | PointCloud2 is shown by RViz without plugins |
+| `dyne/node/<id>/shape` (binary tiles) assembled into the room | `~/room/occupancy` | `nav_msgs/OccupancyGrid` (φ < 0 occupied, w = 0 unknown) | settled in section 2.2 |
+| same, raw values | `~/room/sdf` | `sensor_msgs/PointCloud2` with fields x, y, z, phi, d, w (`grid_map_msgs/GridMap` is not released for Lyrical; see point 1) | settled in section 2.2: no custom message needed |
 | `dyne/node/<id>/field` (JSON, region of the field) | `~/field` | `sensor_msgs/PointCloud2` (x, y, value) | Assemble across devices or one topic per device |
-| `dyne/node/<id>/sensor` | `~/node_<id>/temperature`, `~/node_<id>/humidity`, `~/node_<id>/pressure` | `sensor_msgs/Temperature`, `RelativeHumidity`, `FluidPressure` | Device position for `frame_id` |
-| `dyne/node/<id>/imu` (raw samples) | `~/node_<id>/imu` | `sensor_msgs/Imu` (scaled by `sa`, `sg`) | Time stamps from the synchronised clock |
+| `dyne/node/<id>/sensor` | `~/node_<id>/temperature`, `~/node_<id>/humidity`, `~/node_<id>/pressure` | `sensor_msgs/Temperature`, `RelativeHumidity`, `FluidPressure` | settled in section 2.3 (device position left to a static transform) |
+| `dyne/node/<id>/imu` (raw samples) | `~/node_<id>/imu` | `sensor_msgs/Imu` (scaled by `sa`, `sg`) | settled in section 2.3 |
 | `dyne/node/<id>/rt`, `rssi`, `dyne/iface/<id>/residual` | `/diagnostics` (key-value pairs) | `diagnostic_msgs/DiagnosticArray` | Whether residuals deserve their own topic |
 
 ### 2.1 Topics the device firmware publishes, at the followed commit
@@ -117,19 +117,146 @@ Points to handle in the bridge (none needs a change in Dyne):
 - **MAC and IP addresses** appear in `status` (`online`) and `rssi`. The bridge drops them by default (a parameter
   can keep them on a private network), so recordings and logs made from ROS 2 do not carry them.
 
+### 2.2 Room shape: tiles to an occupancy grid and a point cloud
+
+Sources at dyne `66bc71f`: the tile format in `docs/2026-11-13-pc-pipeline-rl.md` §5.2 and `scripts/dyne_shape_msg.py`;
+the firmware sender in `node-esp32/main/node_v2.c` (`mode.shape_every`, default every 15 steps, about once a second);
+the PC-side assembly in `scripts/twin_live.py` (`assemble`); the solid/free rule in `crates/dyne-export/src/walls.rs`
+(`SolidRule`).
+
+**Reading a tile.** A `DSF1` message has a 52-byte little-endian header (version 1, encoding 1 = three f32 planes,
+region number, step, synchronised time stamp in µs, region origin `ix0, iy0` and size `nx, ny` in grid points, whole
+grid size `gnx, gny` or 0, spacing `h` and grid origin `x0, y0` in metres, CRC-32 of the body) and a body of
+`φ`, `d`, `w` as `nx·ny` f32 each, point `k = j·nx + i`. The bridge rejects a tile whose magic, version, encoding,
+header length, body length or CRC-32 does not match, and counts the rejections in `/diagnostics`.
+
+**Assembling.** As `twin_live.py` does: keep the latest tile per region; the whole grid is the largest of `gnx`
+(`gny`) and `ix0 + nx` (`iy0 + ny`) over the tiles; all tiles must share `h`, `x0`, `y0` (else the tile is
+rejected and reported); points not covered by any tile have `w = 0`. The bridge also keeps each tile's step, time
+stamp and arrival time, and reports a region as stale in `/diagnostics` when no tile arrived for a set time
+(parameter, default 5 s).
+
+**Occupancy (`nav_msgs/OccupancyGrid`, topic `~/room/occupancy`).** The same rule as Dyne's exports
+(`SolidRule`): a point is *observed* when `w > min_weight` (default 0); an observed point is occupied when `φ < 0`.
+
+| Point | Cell value |
+|---|---|
+| observed, `φ < 0` | 100 |
+| observed, `φ ≥ 0` | 0 |
+| not observed | -1 (unknown), or 100 with parameter `unobserved: occupied` (as Dyne's USD and MJCF exports do by default) |
+
+Geometry: each grid point stands for the square cell of one spacing around it (as in `docs-site/connect.md`), so
+`info.resolution = h`, `info.width = gnx`, `info.height = gny`, and `info.origin` = `(x0 − h/2, y0 − h/2, 0)`
+with identity orientation, in frame `dyne_room`. Row-major data with x fastest matches `k = j·nx + i`. Published
+with a transient-local ("latched") profile, as map servers do, at most once per `publish_period` (default 1 s) and
+only when a new tile arrived.
+
+Unknown by default (instead of occupied) because ROS 2 tools (RViz, navigation) distinguish unknown cells
+themselves; a user who wants Dyne's export behaviour sets the parameter. Level-0 choice, recorded here.
+
+**Raw values (`sensor_msgs/PointCloud2`, topic `~/room/sdf`).** One point per grid point with fields `x`, `y`, `z`
+(= 0), `phi`, `d`, `w`, all `FLOAT32`. `phi`, `d`, `w` are the tile's f32 values copied without conversion, so they
+are bit-exact with the MQTT message; `x = x0 + i·h`, `y = y0 + j·h` are computed in f64 and rounded to f32 (not
+bit-exact by nature; within half an f32 unit of the f64 value). Points not covered by any tile are left out,
+so the cloud holds no NaN values (`is_dense = true`, `height = 1`).
+
+**Tests (without hardware).** Tiles made with the same layout as `dyne_shape_msg.pack` (written here, not imported
+from Dyne): a corrupted byte is rejected; two tiles assemble into the expected grid; occupancy cells match the rule
+above on a hand-made 4 × 3 grid; `phi`, `d`, `w` in the point cloud equal the tile's bytes.
+
+### 2.3 Point sensors and IMU samples
+
+Sources at dyne `66bc71f`: `node-esp32/main/sensors.c` and `dyne_imu.c` (what is sent), `docs/2026-11-13-firmware-nodes.md`
+§5.3, `docs/2026-11-11-timesync-ota.md` (the synchronised clock), and `scripts/imu_log.py` (Dyne's own conversion of
+IMU samples to SI units).
+
+**Time stamps.** Devices carry a synchronised clock in µs since 1970-01-01, referenced to the PC's time server; it
+reads 0 before the first synchronisation. ROS 2 time is also counted from 1970, so the bridge uses the device's
+synchronised time as `header.stamp` when it is non-zero, and the PC's receive time otherwise (and counts such
+messages in `/diagnostics`). Frames: `dyne_node_<id>` for point sensors and `dyne_node_<id>_imu` for the IMU; where a
+device sits in `dyne_room` is not in its messages, so the transform is left to the user (a static transform) for now.
+
+**`dyne/node/<id>/sensor`** — `{"t_ms","ts_us","kind":"dht20"|"bme280","temp_c","temp_c_raw","rh"[,"pres_hpa"]}`
+with two decimals, or `{"t_ms","ts_us","kind","err"}` on a failed read; period `mode.sensor_period_ms`.
+
+| Field | ROS 2 topic | Type and conversion |
+|---|---|---|
+| `temp_c` (calibrated) | `~/node_<id>/temperature` | `sensor_msgs/Temperature`, °C as given |
+| `rh` [%] | `~/node_<id>/humidity` | `sensor_msgs/RelativeHumidity`, fraction = `rh / 100` |
+| `pres_hpa` [hPa] | `~/node_<id>/pressure` | `sensor_msgs/FluidPressure`, Pa = `pres_hpa × 100` |
+| `temp_c_raw`, `kind`, `t_ms`, `err` | `/diagnostics` | key-value pairs; a read error is a WARN entry |
+
+Variances are 0 ("unknown"). The temperature is the float64 nearest to the decimal text, as any JSON reader gives;
+humidity and pressure involve one division or multiplication in float64, so the test compares them with exactly that
+operation on the same text.
+
+**`dyne/node/<id>/imu`** — one message per FIFO read (default every 100 ms at 104 Hz, about ten samples):
+`{"seq","odr","fs_g","fs_dps","sa","sg","synced","us_per_tick","fit_resid_us","ovr","orphan","s":[[t_us,t_loc,ax,ay,az,gx,gy,gz],…]}`,
+where `ax…gz` are the sensor's raw signed 16-bit values, `sa` is g per unit and `sg` degrees per second per unit.
+
+- One `sensor_msgs/Imu` per sample on `~/node_<id>/imu`, in the order of `s`.
+- Conversion as Dyne's `scripts/imu_log.py`: acceleration = raw × (`sa` × 9.80665) m/s², angular velocity =
+  raw × ((`sg` × π) / 180) rad/s, in float64 with the factor computed first and in this order (rule R3 in section 4.1).
+  The bridge's values are therefore bit-exact with the values `imu_log.py` computes before it formats them; its CSV
+  files hold them rounded to 6 (acceleration) and 7 (angular velocity) decimals. The test checks the unrounded values.
+- No orientation: `orientation_covariance[0] = −1` (the ROS convention for "not provided"); other covariances 0.
+- Stamp: `t_us` when non-zero; otherwise the receive time shifted back by the difference of `t_loc` to the batch's
+  last sample, so that the spacing between samples is kept.
+- `seq`, `odr`, ranges, `synced`, clock fit, `ovr` (FIFO overruns) and `orphan` go to `/diagnostics`.
+- Axes are the sensor chip's own; Dyne's analysis assumes all boards mounted the same way, and the bridge does not
+  rotate them.
+
+**Tests (without hardware).** Hand-written payloads in the firmware's format: a DHT20 and a BME280 reading and a read
+error; an IMU batch with synced and unsynced samples, compared with the `imu_log.py` formula and with the expected
+stamps.
+
 Bit-exactness: values copied from a message (f32 shape values, JSON numbers written with 17 significant digits)
 must reach the ROS 2 message unchanged; the test compares them bit for bit. Derived values (occupancy) are tested
 against a reference computed from the same input.
 
 ## 3. Services
 
-| Service (draft) | Writes | Type |
-|---|---|---|
-| `~/configure` | `dyne/cfg/<id>` (retained), waits for `dyne/cfg/<id>/ack` | custom `dyne_ros_msgs/Configure`: device number, configuration as JSON text; returns ok, generation, CRC-32 or error |
-| `~/control` | `dyne/ctl/all` or `dyne/ctl/<id>` | custom `dyne_ros_msgs/Control`: device number (or all), command (`start`, `stop`, `report`, `reboot`) |
+Sources at dyne `66bc71f`: `docs/2026-09-14-mqtt-control-plane.md` §2.1–2.3 and §3.6 (generation number `gen`);
+`node-esp32/main/main.c` (`on_cfg`, `on_ctl`) and `node_v2.c` (`dyne_v2_on_cfg`) for what the firmware actually
+answers.
 
-The configuration is passed as Dyne's JSON text, unchanged, so the bridge does not define a second configuration
-format. Typed fields can be added later if users need them.
+**What the devices do.** A device subscribes to `dyne/cfg/<id>` (retained, QoS 1), `dyne/ctl/all` and
+`dyne/ctl/<id>` (QoS 1). For every configuration it receives it publishes `dyne/cfg/<id>/ack`:
+`{"ok":true,"idx":…,"gen":…,"crc32":"0x…"}` (the newer solver path adds `"wire":2`) or
+`{"ok":false,"idx":…,"err":"…"}`, and on acceptance also `status` = `configured` with `gen`. `crc32` is the CRC-32
+of the payload bytes as received. `gen` is a generation number that Dyne's tools set (increasing; UNIX seconds) and
+the device echoes; it is 0 when the configuration has none. Control commands get no acknowledgement of their own;
+their effect shows in `status` (`start` → `running`, then `done`; `start` without a configuration → `err`;
+`stop` ends the run). Commands the firmware accepts:
+`start`, `stop`, `report`, `reboot`, `health`, `timesync`, `range`, `pan`, `imu`, `node_id`, `ota_fw`, `ota_actor`,
+`actor_rollback`.
+
+**Services** (types in a small package `dyne_ros_msgs`, since no standard service carries a JSON text and a device
+number; the all-device commands use the standard `std_srvs/Trigger`):
+
+| Service | Type | Writes | Returns when |
+|---|---|---|---|
+| `~/configure` | `dyne_ros_msgs/srv/Configure`: `int32 device`, `string config_json`, `float32 timeout` → `bool accepted`, `uint32 gen`, `string crc32`, `bool crc_matches`, `string error` | `dyne/cfg/<device>` retained, QoS 1, payload bytes exactly as given | the device's `ack` arrives (or the timeout, default 5 s, passes: `accepted = false`, `error = "timeout"`) |
+| `~/control` | `dyne_ros_msgs/srv/Control`: `int32 device` (−1 = all), `string command_json` → `bool sent`, `string error` | `dyne/ctl/<device>` or `dyne/ctl/all`, QoS 1 | the broker has acknowledged the publish |
+| `~/start`, `~/stop`, `~/report` | `std_srvs/srv/Trigger` | `dyne/ctl/all` with `{"cmd":"start"}` etc. | the broker has acknowledged the publish |
+
+- **The payload is not rewritten.** The configuration and command are Dyne's JSON text, passed unchanged, so the
+  bridge does not define a second configuration format, and `crc_matches` compares the device's `crc32` with the
+  CRC-32 of the bytes the bridge sent. The bridge does not add `gen`; the caller sets it as Dyne's tools do.
+- **Only the matching answer counts.** `~/configure` takes the first `ack` on `dyne/cfg/<device>/ack` after its
+  publish; one call per device at a time (a second call for the same device waits).
+- **Commands left out of `~/start`/`~/stop`/`~/report`:** `reboot` and the sensor commands need `~/control`.
+  The firmware-update and numbering commands (`ota_fw`, `ota_actor`, `actor_rollback`, `node_id`) are refused by
+  `~/control` (`error = "not offered by the bridge"`), as their topics are left to Dyne's own tools
+  (section 2.1).
+- **Off by default.** These services change real devices, so they are created only when the parameter
+  `enable_services` is true; by default the bridge only reads. Level-0 choice, recorded here.
+- **Waiting for an effect** (for example until every device reports `running` after `start`) is left to the caller,
+  who sees `status` on `/diagnostics`; a helper can be added later if needed.
+
+**Tests without hardware.** A fake device in the test (a small MQTT client) answers `ack` as the firmware does,
+including a rejection and a silent device (timeout); the test checks the retained payload bytes, `crc_matches`,
+the refusal of the firmware-update commands, and that no service exists when `enable_services` is false.
 
 ## 4. Which Dyne version the bridge follows
 
@@ -155,6 +282,25 @@ Found while reading: **Dyne's MQTT topics and messages are not listed as a contr
 bridge depends on them, they are an interface used by two repositories. This should be proposed on pena-meta
 (a new row, and a row in "Pinned commits" for dyne-ros) before the bridge depends on them; this record does not
 change any contract. Draft: [`2026-12-04-proposal-mqtt-topics-as-contract.md`](2026-12-04-proposal-mqtt-topics-as-contract.md).
+
+### 4.1 Rules copied from Dyne's PC-side code
+
+The bridge reads only what the device firmware sends, but four rules come from Dyne's PC-side code. That code is
+expected to move to a separate repository for the digital twin (named biot; pena-meta decision
+`2026-12-11-dyne-as-partitioning-library.md`), while the firmware stays in dyne. As the coordinator advised in #15,
+the rules are written here with their source, so the bridge depends on dyne only; when biot exists, a follow-up issue
+checks whether any of them changed. Source: dyne `66bc71f`; "blob" is the git object id of the file at that commit.
+
+| Rule | Source file (blob) | The rule |
+|---|---|---|
+| R1 tile format | `scripts/dyne_shape_msg.py` (`9d028513d1ad`), `docs/2026-11-13-pc-pipeline-rl.md` §5.2 (`adbe219d8264`) | section 2.2, "Reading a tile"; the firmware (`node-esp32/main/node_v2.c`) sends the same layout |
+| R2 assembly | `scripts/twin_live.py` `assemble` (`49191d4496bb`) | latest tile per region; whole grid = max(`gnx`, `ix0 + nx`) by max(`gny`, `iy0 + ny`); every tile's `h`, `x0`, `y0` within 1e-6 of the first; uncovered points have `w = 0` |
+| R3 IMU units | `scripts/imu_log.py` (`6ea7142dbdd0`) | `sa_si = float(sa) * 9.80665`; `sg_si = float(sg) * math.pi / 180.0`; value = raw × factor |
+| R4 solid or free | `crates/dyne-export/src/walls.rs` `Shape::solid`, `SolidRule` (`692a45d59aaa`) | observed = `w > min_weight` (default 0); observed → solid when `phi < 0.0`; not observed → `unobserved_solid` (default true in Dyne; the bridge maps it to "unknown" unless `unobserved_occupied`, section 2.2) |
+
+R1 is defined by what the firmware sends and stays with dyne (the coordinator in #15; pena-meta#54 keeps dyne as
+the owner of the MQTT messages). R4 belongs to the environment-export contract, whose owner is to move; when it
+moves, this table names the new source.
 
 ## 5. Tests without hardware
 
