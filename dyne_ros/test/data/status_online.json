@@ -1,0 +1,1 @@
+{"state":"online","mac":"AA:BB:CC:DD:EE:FF","id_src":"config","ip":"192.0.2.12","fw":"node-esp32","heap":123456,"up_s":12,"target":"esp32s3","ver":"0.2.0","part":"ota_0","reset":"poweron","boot":3,"prev_up_s":0,"actor":"wave2d","ota_state":"valid"}
