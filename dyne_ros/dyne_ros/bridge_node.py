@@ -4,6 +4,9 @@ Publishes:
   /diagnostics (diagnostic_msgs/DiagnosticArray): device status and health; tiles rejected and stale regions.
   ~/room/occupancy (nav_msgs/OccupancyGrid, latched): the room assembled from the shape tiles.
   ~/room/sdf (sensor_msgs/PointCloud2): the tiles' phi, d, w per grid point.
+  ~/node_<id>/temperature, ~/node_<id>/humidity, ~/node_<id>/pressure (sensor_msgs Temperature,
+    RelativeHumidity, FluidPressure): the devices' point sensors.
+  ~/node_<id>/imu (sensor_msgs/Imu): one message per IMU sample, without orientation.
 
 Parameters:
   broker_host (str, "127.0.0.1"), broker_port (int, 1883): the MQTT broker Dyne's devices use.
@@ -26,8 +29,10 @@ from diagnostic_msgs.msg import DiagnosticArray, DiagnosticStatus, KeyValue
 from nav_msgs.msg import OccupancyGrid
 from rclpy.node import Node
 from rclpy.qos import DurabilityPolicy, QoSProfile
-from sensor_msgs.msg import PointCloud2, PointField
+from builtin_interfaces.msg import Time
+from sensor_msgs.msg import FluidPressure, Imu, PointCloud2, PointField, RelativeHumidity, Temperature
 
+from . import readings as rd
 from . import shape as sh
 from . import status as st
 
@@ -88,6 +93,42 @@ def to_point_cloud(grid: sh.Grid, frame_id: str, stamp=None) -> PointCloud2:
     return msg
 
 
+def stamp_from_us(us: int) -> Time:
+    """A ROS 2 time from µs since 1970 (the devices' synchronised clock uses the same origin)."""
+    return Time(sec=us // 1_000_000, nanosec=(us % 1_000_000) * 1000)
+
+
+def to_sensor_messages(r: rd.SensorReading, frame_id: str, stamp: Time) -> list:
+    """(topic suffix, message) pairs for one point-sensor reading; empty for a read error."""
+    out = []
+    if r.temperature_c is not None:
+        m = Temperature(temperature=r.temperature_c, variance=0.0)
+        out.append(("temperature", m))
+    if r.humidity is not None:
+        m = RelativeHumidity(relative_humidity=r.humidity, variance=0.0)
+        out.append(("humidity", m))
+    if r.pressure_pa is not None:
+        m = FluidPressure(fluid_pressure=r.pressure_pa, variance=0.0)
+        out.append(("pressure", m))
+    for _, m in out:
+        m.header.stamp = stamp
+        m.header.frame_id = frame_id
+    return out
+
+
+def to_imu_messages(batch: rd.ImuBatch, frame_id: str) -> list[Imu]:
+    out = []
+    for smp in batch.samples:
+        m = Imu()
+        m.header.stamp = stamp_from_us(smp.stamp_us)
+        m.header.frame_id = frame_id
+        m.orientation_covariance[0] = -1.0  # orientation not provided
+        m.linear_acceleration.x, m.linear_acceleration.y, m.linear_acceleration.z = smp.acceleration
+        m.angular_velocity.x, m.angular_velocity.y, m.angular_velocity.z = smp.angular_velocity
+        out.append(m)
+    return out
+
+
 def _make_client():
     import paho.mqtt.client as mqtt
 
@@ -114,6 +155,7 @@ class BridgeNode(Node):
         self.occ_pub = self.create_publisher(OccupancyGrid, "~/room/occupancy", latched)
         self.cloud_pub = self.create_publisher(PointCloud2, "~/room/sdf", 1)
 
+        self.reading_pubs = {}
         self.lock = threading.Lock()
         self.assembler = sh.Assembler()
         self.shape_changed = False
@@ -133,11 +175,17 @@ class BridgeNode(Node):
         for kind in ("status", "health"):
             client.subscribe(f"{self.prefix}/node/+/{kind}", qos=1)
         client.subscribe(f"{self.prefix}/node/+/shape", qos=0)
+        for kind in ("sensor", "imu"):
+            client.subscribe(f"{self.prefix}/node/+/{kind}", qos=0)
         self.get_logger().info("connected; subscribed to device status, health and shape")
 
     def _on_message(self, client, userdata, message) -> None:
         if message.topic.startswith(f"{self.prefix}/node/") and message.topic.endswith("/shape"):
             self._on_shape(message)
+            return
+        parts = message.topic.split("/")
+        if len(parts) == 4 and parts[0] == self.prefix and parts[1] == "node" and parts[3] in ("sensor", "imu"):
+            self._on_reading(message, parts[2], parts[3])
             return
         try:
             s = st.parse(message.topic, message.payload, self.keep_addresses, self.prefix)
@@ -145,6 +193,45 @@ class BridgeNode(Node):
             self.get_logger().warning(f"ignored {message.topic}: {e}")
             return
         self.pub.publish(to_diagnostic_array([s], self.get_clock().now().to_msg()))
+
+    def _reading_pub(self, device: int, suffix: str, msg_type):
+        topic = f"~/node_{device}/{suffix}"
+        pub = self.reading_pubs.get(topic)
+        if pub is None:
+            pub = self.reading_pubs[topic] = self.create_publisher(msg_type, topic, 50)
+        return pub
+
+    def _on_reading(self, message, device_text: str, kind: str) -> None:
+        try:
+            device = int(device_text)
+        except ValueError:
+            self.get_logger().warning(f"ignored {message.topic}: device number is not an integer")
+            return
+        now = self.get_clock().now()
+        now_us = now.nanoseconds // 1000
+        try:
+            if kind == "sensor":
+                r = rd.parse_sensor(message.payload)
+                stamp = stamp_from_us(r.time_us) if r.time_us > 0 else now.to_msg()
+                for suffix, m in to_sensor_messages(r, f"dyne_node_{device}", stamp):
+                    self._reading_pub(device, suffix, type(m)).publish(m)
+                level = st.WARN if r.error else st.OK
+                text = f"read error: {r.error}" if r.error else ("ok" if r.time_us > 0 else "ok (not synchronised)")
+                values = r.values
+            else:
+                batch = rd.parse_imu(message.payload, now_us)
+                pub = self._reading_pub(device, "imu", Imu)
+                for m in to_imu_messages(batch, f"dyne_node_{device}_imu"):
+                    pub.publish(m)
+                unsynced = sum(not smp.synced for smp in batch.samples)
+                level = st.WARN if unsynced else st.OK
+                text = f"{unsynced} samples not synchronised" if unsynced else "ok"
+                values = batch.values
+        except rd.ReadingError as e:
+            level, text, values = st.WARN, f"ignored: {e}", []
+            self.get_logger().warning(f"ignored {message.topic}: {e}")
+        diag = st.DeviceStatus(device, kind, level, text, values)
+        self.pub.publish(to_diagnostic_array([diag], now.to_msg()))
 
     def _on_shape(self, message) -> None:
         with self.lock:

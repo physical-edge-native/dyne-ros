@@ -46,7 +46,7 @@ class DeviceStatus:
     """One diagnostic entry for one device."""
 
     device: int
-    kind: str  # "status", "health", or "room" (the assembled room shape; device is then -1)
+    kind: str  # "status", "health", "sensor", "imu", or "room" (the assembled room shape; device is then -1)
     level: int
     message: str
     values: list[tuple[str, str]] = field(default_factory=list)
