@@ -139,8 +139,10 @@ def _make_client():
 
 
 class BridgeNode(Node):
-    def __init__(self) -> None:
-        super().__init__("dyne_bridge")
+    def __init__(self, **kwargs) -> None:
+        # kwargs go to rclpy's Node (for example parameter_overrides in tests).
+        super().__init__("dyne_bridge", **kwargs)
+        self.mqtt_connected = threading.Event()
         self.host = self.declare_parameter("broker_host", "127.0.0.1").value
         self.port = int(self.declare_parameter("broker_port", 1883).value)
         self.prefix = self.declare_parameter("topic_prefix", "dyne").value
@@ -178,6 +180,7 @@ class BridgeNode(Node):
         for kind in ("sensor", "imu"):
             client.subscribe(f"{self.prefix}/node/+/{kind}", qos=0)
         self.get_logger().info("connected; subscribed to device status, health and shape")
+        self.mqtt_connected.set()
 
     def _on_message(self, client, userdata, message) -> None:
         if message.topic.startswith(f"{self.prefix}/node/") and message.topic.endswith("/shape"):
