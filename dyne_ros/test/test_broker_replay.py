@@ -1,10 +1,12 @@
 """Replay through a real MQTT broker: device messages in -> ROS 2 topics out.
 
 Starts a local mosquitto broker on a free port, runs the bridge node in this process, publishes
-the test messages with an MQTT client and checks what arrives on the ROS 2 topics. Needs ROS 2,
+the test messages (status, health, shape tiles, a point-sensor reading and an IMU batch) with an MQTT
+client and checks what arrives on the ROS 2 topics. Needs ROS 2,
 paho-mqtt and mosquitto; skipped where any of them is missing.
 """
 
+import json
 import pathlib
 import shutil
 import socket
@@ -20,7 +22,7 @@ try:
     from rclpy.executors import SingleThreadedExecutor
     from rclpy.parameter import Parameter
     from rclpy.qos import DurabilityPolicy, QoSProfile
-    from sensor_msgs.msg import PointCloud2
+    from sensor_msgs.msg import FluidPressure, Imu, PointCloud2
 
     from dyne_ros.bridge_node import BridgeNode
 except ImportError:
@@ -28,6 +30,7 @@ except ImportError:
 
 from dyne_ros import shape as sh
 
+from test_readings import BME280, IMU
 from test_shape import assembled, tile
 
 DATA = pathlib.Path(__file__).parent / "data"
@@ -73,6 +76,10 @@ class BrokerReplayTest(unittest.TestCase):
         self.listener.create_subscription(OccupancyGrid, "/dyne_bridge/room/occupancy",
                                           self.occupancy.append, latched)
         self.listener.create_subscription(PointCloud2, "/dyne_bridge/room/sdf", self.clouds.append, 10)
+        self.pressure = []
+        self.imu = []
+        self.listener.create_subscription(FluidPressure, "/dyne_bridge/node_3/pressure", self.pressure.append, 10)
+        self.listener.create_subscription(Imu, "/dyne_bridge/node_3/imu", self.imu.append, 50)
         self.executor = SingleThreadedExecutor()
         self.executor.add_node(self.bridge)
         self.executor.add_node(self.listener)
@@ -105,6 +112,8 @@ class BrokerReplayTest(unittest.TestCase):
             {"topic": "dyne/node/0/shape", "payload": tile(0, 0), "qos": 0},
             {"topic": "dyne/node/1/shape", "payload": tile(1, 2), "qos": 0},
             {"topic": "dyne/node/5/shape", "payload": b"not a tile", "qos": 0},
+            {"topic": "dyne/node/3/sensor", "payload": BME280, "qos": 0},
+            {"topic": "dyne/node/3/imu", "payload": json.dumps(IMU), "qos": 0},
         ], hostname="127.0.0.1", port=self.port)
 
         _, grid = assembled()
@@ -117,6 +126,7 @@ class BrokerReplayTest(unittest.TestCase):
             room = self.diag.get("dyne/room")
             rejected = room and {kv.key: kv.value for kv in room.values}.get("tiles_rejected") == "1"
             return ("dyne/node/2" in self.diag and "dyne/node/2/health" in self.diag and rejected
+                    and self.pressure and len(self.imu) == 2
                     and self.occupancy and list(self.occupancy[-1].data) == want_cells
                     and self.clouds and bytes(self.clouds[-1].data) == want_cloud)
 
@@ -133,6 +143,11 @@ class BrokerReplayTest(unittest.TestCase):
         self.assertEqual(keys["heap"], "123456")
         health = {kv.key: kv.value for kv in self.diag["dyne/node/2/health"].values}
         self.assertEqual(health["sync.drift_ppm"], "3.250")
+
+        self.assertEqual(self.pressure[0].fluid_pressure, float("1013.25") * 100.0)
+        self.assertEqual(self.imu[1].linear_acceleration.z, 8199 * (float(IMU["sa"]) * 9.80665))
+        self.assertEqual((self.imu[1].header.stamp.sec, self.imu[1].header.stamp.nanosec), (1765000000, 109615000))
+        self.assertEqual(self.diag["dyne/node/3/imu"].message, "ok")
 
         occ = self.occupancy[-1]
         self.assertEqual((occ.info.width, occ.info.height), (4, 3))
