@@ -17,6 +17,14 @@ Parameters:
   min_weight (float, 0.0): points with weight <= min_weight count as not observed.
   unobserved_occupied (bool, False): not observed points are occupied (as Dyne's exports) instead of unknown.
   stale_after (float, 5.0): seconds without a tile after which a region is reported stale.
+  enable_services (bool, False): offer the services below. They change real devices, so they are off by default.
+
+Services (only with enable_services):
+  ~/configure (dyne_ros_msgs/srv/Configure): publish a configuration to dyne/cfg/<device> (retained, unchanged)
+    and wait for the device's answer.
+  ~/control (dyne_ros_msgs/srv/Control): publish a command to dyne/ctl/<device> or dyne/ctl/all (unchanged);
+    firmware-update and numbering commands are refused.
+  ~/start, ~/stop, ~/report (std_srvs/srv/Trigger): the command to all devices.
 """
 
 from __future__ import annotations
@@ -33,6 +41,7 @@ from builtin_interfaces.msg import Time
 from sensor_msgs.msg import FluidPressure, Imu, PointCloud2, PointField, RelativeHumidity, Temperature
 
 from . import readings as rd
+from . import services as sv
 from . import shape as sh
 from . import status as st
 
@@ -166,6 +175,11 @@ class BridgeNode(Node):
         self.last_reject = ""
         self.timer = self.create_timer(period, self._publish_room)
 
+        self.services_enabled = bool(self.declare_parameter("enable_services", False).value)
+        self.acks = sv.AckWaiter()
+        if self.services_enabled:
+            self._create_services()
+
         self.client = _make_client()
         self.client.on_connect = self._on_connect
         self.client.on_message = self._on_message
@@ -179,10 +193,19 @@ class BridgeNode(Node):
         client.subscribe(f"{self.prefix}/node/+/shape", qos=0)
         for kind in ("sensor", "imu"):
             client.subscribe(f"{self.prefix}/node/+/{kind}", qos=0)
+        if self.services_enabled:
+            client.subscribe(f"{self.prefix}/cfg/+/ack", qos=1)
         self.get_logger().info("connected; subscribed to device status, health and shape")
         self.mqtt_connected.set()
 
     def _on_message(self, client, userdata, message) -> None:
+        parts = message.topic.split("/")
+        if len(parts) == 4 and parts[0] == self.prefix and parts[1] == "cfg" and parts[3] == "ack":
+            try:
+                self.acks.deliver(int(parts[2]), message.payload)
+            except ValueError:
+                pass
+            return
         if message.topic.startswith(f"{self.prefix}/node/") and message.topic.endswith("/shape"):
             self._on_shape(message)
             return
@@ -196,6 +219,67 @@ class BridgeNode(Node):
             self.get_logger().warning(f"ignored {message.topic}: {e}")
             return
         self.pub.publish(to_diagnostic_array([s], self.get_clock().now().to_msg()))
+
+    # ---- services (only with enable_services) ----
+
+    def _create_services(self) -> None:
+        from dyne_ros_msgs.srv import Configure, Control
+        from std_srvs.srv import Trigger
+
+        self.create_service(Configure, "~/configure", self._configure)
+        self.create_service(Control, "~/control", self._control)
+        for cmd in ("start", "stop", "report"):
+            self.create_service(Trigger, f"~/{cmd}", lambda req, res, cmd=cmd: self._trigger(cmd, res))
+        self.get_logger().info("services enabled: configure, control, start, stop, report")
+
+    def _publish_mqtt(self, topic: str, payload: bytes, retain: bool) -> str:
+        """Publish with QoS 1 and wait for the broker; returns an error text or ''."""
+        if not self.client.is_connected():
+            return "not connected to the MQTT broker"
+        info = self.client.publish(topic, payload, qos=1, retain=retain)
+        try:
+            info.wait_for_publish(timeout=sv.DEFAULT_TIMEOUT)
+        except (RuntimeError, ValueError) as e:
+            return f"publish failed: {e}"
+        return "" if info.is_published() else "the broker did not acknowledge the message"
+
+    def _configure(self, request, response):
+        try:
+            payload = sv.check_config(request.config_json)
+            topic = sv.config_topic(self.prefix, request.device)
+        except sv.ServiceError as e:
+            response.accepted, response.error = False, str(e)
+            return response
+        timeout = request.timeout if request.timeout > 0 else sv.DEFAULT_TIMEOUT
+        with self.acks.device_lock(request.device):
+            self.acks.expect(request.device)
+            error = self._publish_mqtt(topic, payload, retain=True)
+            ack = sv.Ack(False, error=error) if error else self.acks.wait(request.device, timeout)
+        response.accepted = ack.accepted
+        response.gen = ack.gen
+        response.crc32 = ack.crc32
+        response.crc_matches = sv.crc_matches(ack, payload)
+        response.error = ack.error
+        return response
+
+    def _control(self, request, response):
+        try:
+            payload, _ = sv.check_command(request.command_json)
+            topic = sv.control_topic(self.prefix, request.device)
+        except sv.ServiceError as e:
+            response.sent, response.error = False, str(e)
+            return response
+        response.error = self._publish_mqtt(topic, payload, retain=False)
+        response.sent = not response.error
+        return response
+
+    def _trigger(self, cmd: str, response):
+        error = self._publish_mqtt(sv.control_topic(self.prefix, -1), b'{"cmd":"%s"}' % cmd.encode(), retain=False)
+        response.success = not error
+        response.message = error or f"sent {cmd} to all devices"
+        return response
+
+    # ---- point sensors and IMU ----
 
     def _reading_pub(self, device: int, suffix: str, msg_type):
         topic = f"~/node_{device}/{suffix}"

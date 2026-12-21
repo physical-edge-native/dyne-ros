@@ -45,13 +45,13 @@ jobs:
         run: |
           apt-get update
           rosdep update --rosdistro ${{ matrix.distro }}
-          rosdep install -y --rosdistro ${{ matrix.distro }} --from-paths dyne_ros --ignore-src
+          rosdep install -y --rosdistro ${{ matrix.distro }} --from-paths dyne_ros dyne_ros_msgs --ignore-src
       - name: Build
         run: |
           source /opt/ros/${{ matrix.distro }}/setup.bash
-          colcon build --base-paths dyne_ros
+          colcon build --base-paths dyne_ros dyne_ros_msgs
       - name: Test
         run: |
           source /opt/ros/${{ matrix.distro }}/setup.bash
-          colcon test --base-paths dyne_ros --event-handlers console_direct+
+          colcon test --base-paths dyne_ros dyne_ros_msgs --event-handlers console_direct+
           colcon test-result --verbose

@@ -1,0 +1,8 @@
+# Send a control command to one of Dyne's devices (dyne/ctl/<device>) or to all (dyne/ctl/all), QoS 1.
+# Devices do not acknowledge commands; their effect shows in their status on /diagnostics.
+
+int32 device          # device number, or -1 for all devices
+string command_json   # Dyne's command as JSON text, e.g. {"cmd":"start"}; sent unchanged
+---
+bool sent             # the broker acknowledged the message
+string error          # why it was not sent
