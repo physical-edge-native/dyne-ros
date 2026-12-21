@@ -1,0 +1,12 @@
+# Write a configuration to one of Dyne's devices (MQTT topic dyne/cfg/<device>, retained, QoS 1)
+# and wait for the device's answer on dyne/cfg/<device>/ack.
+
+int32 device          # device number
+string config_json    # Dyne's configuration as JSON text; sent unchanged
+float32 timeout       # seconds to wait for the answer; 0 = the bridge's default (5 s)
+---
+bool accepted         # the device accepted the configuration
+uint32 gen            # generation number the device echoes (0 if the configuration has none)
+string crc32          # CRC-32 of the configuration as the device received it, e.g. "0x5A2B1C3D"
+bool crc_matches      # crc32 equals the CRC-32 of the bytes the bridge sent
+string error          # the device's reason for a rejection, "timeout", or a bridge error
