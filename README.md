@@ -8,8 +8,9 @@ other ROS 2 nodes. Part of the [Physical-Edge Native Architecture](https://physi
 **Status: early.** On `main`: a ROS 2 node (`ros2 run dyne_ros bridge`) that publishes each device's status and
 health on `/diagnostics`, the room shape as `nav_msgs/OccupancyGrid` and `sensor_msgs/PointCloud2`, and the devices'
 temperature, humidity, pressure and IMU samples as `sensor_msgs` messages. It is tested in CI on ROS 2 Jazzy and
-Lyrical with hand-written messages, also through a real MQTT broker, not yet with devices. The configuration
-services are designed ([design record](docs/design/2026-12-01-topics-and-messages.md)) but not implemented.
+Lyrical with hand-written messages, also through a real MQTT broker, not yet with devices. Services for configuring
+and controlling the devices are there too, off unless the parameter `enable_services` is set
+([design record](docs/design/2026-12-01-topics-and-messages.md)).
 
 - The bridge runs on the PC only. Dyne's devices do not run ROS 2, and their messages stay as Dyne defines them.
 - It does not claim to be better than other ways of connecting devices to ROS 2; it is one way to reach Dyne
