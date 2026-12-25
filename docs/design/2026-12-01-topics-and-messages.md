@@ -302,6 +302,33 @@ R1 is defined by what the firmware sends and stays with dyne (the coordinator in
 the owner of the MQTT messages). R4 belongs to the environment-export contract, whose owner is to move; when it
 moves, this table names the new source.
 
+**Checked on 2026-12-26 (#29), after the twin moved to biot.** dyne removed the twin's files from its main branch
+(dyne#477); biot was exported from dyne `60671f2` (its `EXPORTED_FROM_DYNE.md`). At biot `bca5772` and dyne
+`2de05d4` (the v0.3.0 release commit):
+
+| Rule | Where it is now | Compared with the blob above |
+|---|---|---|
+| R1 | dyne `scripts/dyne_shape_msg.py` and `docs/2026-11-13-pc-pipeline-rl.md` (kept in dyne for the firmware's host test); a copy in biot | identical (same blobs) |
+| R2 | biot `scripts/twin_live.py` (`0477f81864e8`) | only a path in a usage comment changed (`crates\dyne-sim2d` → `crates\biot-sim2d`); `assemble` is unchanged |
+| R3 | dyne `scripts/imu_log.py` | identical |
+| R4 | biot `crates/biot-export/src/walls.rs` | identical (same blob) |
+
+So the bridge's copied rules hold as they are; it still depends on dyne only, as the coordinator advised in #15.
+The environment-export contract's owner in pena-meta `contracts.md` changes when biot releases the export
+(pena-meta `decisions/2026-12-13-dyne-twin-move-and-library-first.md`); R4's row is then updated again.
+
+### 4.2 What dyne's firmware sends differently since the pin
+
+Compared on 2026-12-26 between dyne `66bc71f` and `2de05d4` (`node-esp32/main`); the documents the bridge cites did not
+change. None of this breaks the bridge; whether to follow it is a separate issue with the pin move.
+
+| Change | Where | Effect on the bridge |
+|---|---|---|
+| `status` while `running` can carry `"joined":{"iface","step"}`, `"left":{…}`, `"rejoined":{"step"}`, or `"err":"join_late"` with fields (leaving and rejoining, dyne#143) | `node_v2.c` | passed through as key-value pairs (`joined.iface`, …); a `running` status that carries `err` is shown as OK with message `running`, which could be a WARN |
+| new commands `leave`, `join` (dyne#143) and `energy_send`, `energy_stop`, `energy_radio` (energy measurement, dyne#310, #466; `energy_radio` turns the radio off on purpose) | `node_v2.c`, `dyne_energy.c` | `~/control` passes them on; a device that turned its radio off goes `offline` by its last will, which the bridge shows as an ERROR although it was intended |
+| new topic `dyne/node/<id>/energy` (QoS 1; `bytes`, `rate`, `seconds`, `sent`, `err`, `elapsed_ms`, `stopped`, and radio state) | `dyne_energy.c` | not read; could go to `/diagnostics` |
+| MQTT keepalive 5 s (was the ESP-IDF default, 120 s), so the broker sends the last will within about 7.5 s | `dyne_mqtt.c` | `offline (lwt)` arrives sooner; nothing to change |
+
 ## 5. Tests without hardware
 
 - **Unit tests without ROS 2** (Linux, macOS, Windows): parse recorded payloads (status, shape tiles, field,
