@@ -271,11 +271,10 @@ The bridge reads Dyne's MQTT messages; it does not need Dyne's code. Options:
 First recommendation: **(b)**, which keeps the bridge free of Dyne's build while making the followed version explicit;
 moving the commit is its own issue and pull request (`cross-repo`), as for other pins.
 
-**Followed commit for now: dyne `66bc71f`** (`66bc71f09e5f8c1c8b60175b58383cd62861baf0`, 2026-12-04). As the
-coordinator advised in #2 (2026-12-03), the bridge is built and tested against this fixed commit while
-pena-meta#54 (whether to list the MQTT messages in `contracts.md`) waits for the maintainer. The MQTT definitions
-read in this record did not change between `c463b67` and `66bc71f`. The first implementation pull request adds the
-file `DYNE_COMMIT` with this hash.
+**Followed commit: dyne `2de05d4`** (`2de05d422e6817f8bfc007eae75c09200c2d2847`, 2026-12-25, the v0.3.0 release
+commit), since #31. Before: `66bc71f` (2026-12-04), from the first implementation (#8) until #31; the changes between
+the two are in section 4.2. The file `DYNE_COMMIT` holds the hash; pena-meta `contracts.md` lists it under
+"Pinned commits" (pena-meta#54).
 
 Found while reading: **Dyne's MQTT topics and messages are not listed as a contract in pena-meta `contracts.md`**
 (the table lists the device-to-device wire format, the envelope, the solver interface and the file formats). Once this
@@ -320,7 +319,10 @@ The environment-export contract's owner in pena-meta `contracts.md` changes when
 ### 4.2 What dyne's firmware sends differently since the pin
 
 Compared on 2026-12-26 between dyne `66bc71f` and `2de05d4` (`node-esp32/main`); the documents the bridge cites did not
-change. None of this breaks the bridge; whether to follow it is a separate issue with the pin move.
+change. None of this breaks the bridge. Followed in #31 with the pin move to `2de05d4`: a `running` status with `err` is a
+WARN; energy reports go to `/diagnostics` (`dyne/node/<id>/energy`); an `offline` by last will within `off_s` + 30 s
+of an announced radio-off (`{"radio":"going_off","off_s":N}`) is a WARN ("offline (radio off on purpose)") instead of
+an ERROR. The new commands need nothing: `~/control` passes them on.
 
 | Change | Where | Effect on the bridge |
 |---|---|---|

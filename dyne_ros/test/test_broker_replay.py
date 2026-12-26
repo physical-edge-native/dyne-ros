@@ -114,6 +114,13 @@ class BrokerReplayTest(unittest.TestCase):
             {"topic": "dyne/node/5/shape", "payload": b"not a tile", "qos": 0},
             {"topic": "dyne/node/3/sensor", "payload": BME280, "qos": 0},
             {"topic": "dyne/node/3/imu", "payload": json.dumps(IMU), "qos": 0},
+            # a device that switches its radio off on purpose, then is dropped by the broker's last will
+            {"topic": "dyne/node/6/energy", "payload": (DATA / "energy_going_off.json").read_bytes().strip(), "qos": 1},
+            {"topic": "dyne/node/6/status", "payload": (DATA / "status_offline_lwt.json").read_bytes().strip(),
+             "qos": 1},
+            # a device that is lost without warning
+            {"topic": "dyne/node/7/status", "payload": (DATA / "status_offline_lwt.json").read_bytes().strip(),
+             "qos": 1},
         ], hostname="127.0.0.1", port=self.port)
 
         _, grid = assembled()
@@ -126,6 +133,7 @@ class BrokerReplayTest(unittest.TestCase):
             room = self.diag.get("dyne/room")
             rejected = room and {kv.key: kv.value for kv in room.values}.get("tiles_rejected") == "1"
             return ("dyne/node/2" in self.diag and "dyne/node/2/health" in self.diag and rejected
+                    and "dyne/node/6" in self.diag and "dyne/node/7" in self.diag
                     and self.pressure and len(self.imu) == 2
                     and self.occupancy and list(self.occupancy[-1].data) == want_cells
                     and self.clouds and bytes(self.clouds[-1].data) == want_cloud)
@@ -148,6 +156,10 @@ class BrokerReplayTest(unittest.TestCase):
         self.assertEqual(self.imu[1].linear_acceleration.z, 8199 * (float(IMU["sa"]) * 9.80665))
         self.assertEqual((self.imu[1].header.stamp.sec, self.imu[1].header.stamp.nanosec), (1765000000, 109615000))
         self.assertEqual(self.diag["dyne/node/3/imu"].message, "ok")
+        self.assertEqual(self.diag["dyne/node/6/energy"].message, "radio off on purpose for 120 s")
+        intended, lost = self.diag["dyne/node/6"], self.diag["dyne/node/7"]
+        self.assertEqual((intended.level, intended.message), (DiagnosticStatus.WARN, "offline (radio off on purpose)"))
+        self.assertEqual((lost.level, lost.message), (DiagnosticStatus.ERROR, "offline (lwt)"))
 
         occ = self.occupancy[-1]
         self.assertEqual((occ.info.width, occ.info.height), (4, 3))

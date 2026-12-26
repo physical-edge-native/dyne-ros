@@ -1,7 +1,8 @@
 """ROS 2 node: Dyne's MQTT messages to ROS 2.
 
 Publishes:
-  /diagnostics (diagnostic_msgs/DiagnosticArray): device status and health; tiles rejected and stale regions.
+  /diagnostics (diagnostic_msgs/DiagnosticArray): device status, health and energy reports; tiles rejected and
+    stale regions.
   ~/room/occupancy (nav_msgs/OccupancyGrid, latched): the room assembled from the shape tiles.
   ~/room/sdf (sensor_msgs/PointCloud2): the tiles' phi, d, w per grid point.
   ~/node_<id>/temperature, ~/node_<id>/humidity, ~/node_<id>/pressure (sensor_msgs Temperature,
@@ -167,6 +168,7 @@ class BridgeNode(Node):
         self.cloud_pub = self.create_publisher(PointCloud2, "~/room/sdf", 1)
 
         self.reading_pubs = {}
+        self.radio_off_until = {}
         self.lock = threading.Lock()
         self.assembler = sh.Assembler()
         self.shape_changed = False
@@ -188,7 +190,7 @@ class BridgeNode(Node):
         self.client.loop_start()
 
     def _on_connect(self, client, userdata, flags, *rest) -> None:
-        for kind in ("status", "health"):
+        for kind in ("status", "health", "energy"):
             client.subscribe(f"{self.prefix}/node/+/{kind}", qos=1)
         client.subscribe(f"{self.prefix}/node/+/shape", qos=0)
         for kind in ("sensor", "imu"):
@@ -218,7 +220,23 @@ class BridgeNode(Node):
         except st.StatusError as e:
             self.get_logger().warning(f"ignored {message.topic}: {e}")
             return
+        s = self._radio_off_check(s)
         self.pub.publish(to_diagnostic_array([s], self.get_clock().now().to_msg()))
+
+    # A device can switch its radio off on purpose for an energy measurement (dyne v0.3.0, energy_radio). It
+    # announces it on its energy topic; the broker then sends its last will. That offline is shown as a warning.
+    RADIO_OFF_MARGIN = 30.0
+
+    def _radio_off_check(self, s: st.DeviceStatus) -> st.DeviceStatus:
+        now = time.monotonic()
+        off = st.radio_off_seconds(s)
+        if off is not None:
+            self.radio_off_until[s.device] = now + off + self.RADIO_OFF_MARGIN
+        elif s.kind == "energy" and s.message == "radio back":
+            self.radio_off_until.pop(s.device, None)
+        elif st.is_lost_connection(s) and self.radio_off_until.get(s.device, 0.0) > now:
+            return st.as_intended_offline(s)
+        return s
 
     # ---- services (only with enable_services) ----
 
