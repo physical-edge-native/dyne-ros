@@ -29,6 +29,30 @@ class TopicTest(unittest.TestCase):
                 st.parse_topic(t)
 
 
+class EnergyTest(unittest.TestCase):
+    def test_reports(self):
+        cases = {
+            "energy_going_off.json": (st.OK, "radio off on purpose for 120 s"),
+            "energy_back.json": (st.OK, "radio back"),
+            "energy_send.json": (st.OK, "send report"),
+            "energy_refused.json": (st.WARN, "refused: already sending"),
+        }
+        for name, (level, message) in cases.items():
+            s = st.parse("dyne/node/6/energy", load(name))
+            self.assertEqual((s.kind, s.level, s.message, s.name), ("energy", level, message, "dyne/node/6/energy"), name)
+        self.assertEqual(dict(st.parse("dyne/node/6/energy", load("energy_send.json")).values)["sent"], "12000")
+
+    def test_radio_off_helpers(self):
+        off = st.parse("dyne/node/6/energy", load("energy_going_off.json"))
+        self.assertEqual(st.radio_off_seconds(off), 120.0)
+        self.assertIsNone(st.radio_off_seconds(st.parse("dyne/node/6/energy", load("energy_back.json"))))
+        lwt = st.parse("dyne/node/6/status", load("status_offline_lwt.json"))
+        self.assertTrue(st.is_lost_connection(lwt))
+        self.assertFalse(st.is_lost_connection(st.parse("dyne/node/6/status", load("status_offline_reboot.json"))))
+        intended = st.as_intended_offline(lwt)
+        self.assertEqual((intended.level, intended.message), (st.WARN, "offline (radio off on purpose)"))
+
+
 class StatusTest(unittest.TestCase):
     def test_levels_and_messages(self):
         cases = {
@@ -44,6 +68,14 @@ class StatusTest(unittest.TestCase):
             self.assertEqual((s.level, s.message), (level, message), name)
             self.assertEqual(s.name, "dyne/node/2")
             self.assertEqual(s.hardware_id, "dyne-node-2")
+
+    def test_running_with_err_is_a_warning(self):
+        s = st.parse("dyne/node/2/status", load("status_running_join_late.json"))
+        self.assertEqual((s.level, s.message), (st.WARN, "running; err: join_late"))
+        self.assertEqual(dict(s.values)["join_step"], "480")
+        j = st.parse("dyne/node/2/status", load("status_running_joined.json"))
+        self.assertEqual((j.level, j.message), (st.OK, "running"))
+        self.assertEqual(dict(j.values)["joined.step"], "520")
 
     def test_unknown_state_is_a_warning(self):
         s = st.parse("dyne/node/1/status", b'{"state":"sleeping"}')

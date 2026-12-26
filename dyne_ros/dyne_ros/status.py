@@ -2,10 +2,11 @@
 
 Reads the JSON payloads that Dyne's device firmware publishes on
 
-- ``dyne/node/<id>/status`` (retained; ``state`` = online, configured, running, done, err, offline), and
-- ``dyne/node/<id>/health`` (periodic: uptime, reset reason, heap, signal, clock),
+- ``dyne/node/<id>/status`` (retained; ``state`` = online, configured, running, done, err, offline),
+- ``dyne/node/<id>/health`` (periodic: uptime, reset reason, heap, signal, clock), and
+- ``dyne/node/<id>/energy`` (energy measurement reports, from dyne v0.3.0),
 
-as defined by the firmware at the Dyne commit in ``DYNE_COMMIT`` (``node-esp32/main/dyne_mqtt.c`` and
+as defined by the firmware at the Dyne commit in ``DYNE_COMMIT`` (``node-esp32/main/dyne_mqtt.c``, ``dyne_energy.c`` and
 ``dyne_ops.c``). The result is a plain :class:`DeviceStatus` that the ROS 2 node turns into a
 ``diagnostic_msgs/DiagnosticStatus``.
 
@@ -46,7 +47,7 @@ class DeviceStatus:
     """One diagnostic entry for one device."""
 
     device: int
-    kind: str  # "status", "health", "sensor", "imu", or "room" (the assembled room shape; device is then -1)
+    kind: str  # "status", "health", "energy", "sensor", "imu", or "room" (the assembled room shape; device is -1)
     level: int
     message: str
     values: list[tuple[str, str]] = field(default_factory=list)
@@ -75,7 +76,7 @@ def parse_topic(topic: str, prefix: str = "dyne") -> tuple[int, str]:
         device = int(parts[2])
     except ValueError as e:
         raise StatusError(f"device number is not an integer: {topic!r}") from e
-    if parts[3] not in ("status", "health"):
+    if parts[3] not in ("status", "health", "energy"):
         raise StatusError(f"unsupported kind: {topic!r}")
     return device, parts[3]
 
@@ -111,7 +112,7 @@ def _flatten(obj, prefix: str, out: list[tuple[str, str]], keep_addresses: bool)
 
 
 def parse(topic: str, payload: bytes, keep_addresses: bool = False, prefix: str = "dyne") -> DeviceStatus:
-    """Convert one MQTT message on a status or health topic."""
+    """Convert one MQTT message on a status, health or energy topic."""
     device, kind = parse_topic(topic, prefix)
     obj = _load(payload)
     values: list[tuple[str, str]] = []
@@ -119,6 +120,8 @@ def parse(topic: str, payload: bytes, keep_addresses: bool = False, prefix: str 
 
     if kind == "health":
         return DeviceStatus(device, kind, OK, "health", values)
+    if kind == "energy":
+        return _energy(device, obj, values)
 
     state = obj.get("state")
     if not isinstance(state, str):
@@ -135,4 +138,42 @@ def parse(topic: str, payload: bytes, keep_addresses: bool = False, prefix: str 
     else:
         level = _STATE_LEVEL.get(state, WARN)
         message = state
+        err = obj.get("err")
+        if isinstance(err, str) and level == OK:
+            # since dyne v0.3.0 a running device can report a problem (e.g. "join_late") without leaving "running"
+            level = WARN
+            message = f"{state}; err: {err}"
     return DeviceStatus(device, kind, level, message, values)
+
+
+def _energy(device: int, obj: dict, values: list[tuple[str, str]]) -> DeviceStatus:
+    """dyne/node/<id>/energy (energy measurement, dyne node-esp32/main/dyne_energy.c, from v0.3.0)."""
+    radio = obj.get("radio")
+    if obj.get("ok") is False:
+        return DeviceStatus(device, "energy", WARN, f"refused: {obj.get('err', '')}", values)
+    if radio == "going_off":
+        return DeviceStatus(device, "energy", OK, f"radio off on purpose for {obj.get('off_s', '?')} s", values)
+    if radio == "back":
+        return DeviceStatus(device, "energy", OK, "radio back", values)
+    if radio is not None:
+        return DeviceStatus(device, "energy", OK, f"radio {radio}", values)
+    return DeviceStatus(device, "energy", OK, "send report", values)
+
+
+def radio_off_seconds(s: DeviceStatus) -> float | None:
+    """For an energy report announcing that the radio goes off: its off time in seconds, else None."""
+    if s.kind != "energy" or not s.message.startswith("radio off on purpose"):
+        return None
+    try:
+        return float(dict(s.values).get("off_s", ""))
+    except ValueError:
+        return None
+
+
+def is_lost_connection(s: DeviceStatus) -> bool:
+    return s.kind == "status" and s.message == "offline (lwt)"
+
+
+def as_intended_offline(s: DeviceStatus) -> DeviceStatus:
+    """An offline by last will that follows an announced radio-off: a warning, not an error."""
+    return DeviceStatus(s.device, s.kind, WARN, "offline (radio off on purpose)", s.values)
