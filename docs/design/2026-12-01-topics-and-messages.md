@@ -271,8 +271,7 @@ The bridge reads Dyne's MQTT messages; it does not need Dyne's code. Options:
 First recommendation: **(b)**, which keeps the bridge free of Dyne's build while making the followed version explicit;
 moving the commit is its own issue and pull request (`cross-repo`), as for other pins.
 
-**Followed commit: dyne `2de05d4`** (`2de05d422e6817f8bfc007eae75c09200c2d2847`, 2026-12-25, the v0.3.0 release
-commit), since #31. Before: `66bc71f` (2026-12-04), from the first implementation (#8) until #31; the changes between
+**Followed commit: dyne `2de05d4`** (`2de05d422e6817f8bfc007eae75c09200c2d2847`, 2026-12-25), since #31. Before: `66bc71f` (2026-12-04), from the first implementation (#8) until #31; the changes between
 the two are in section 4.2. The file `DYNE_COMMIT` holds the hash; pena-meta `contracts.md` lists it under
 "Pinned commits" (pena-meta#54).
 
@@ -303,7 +302,7 @@ moves, this table names the new source.
 
 **Checked on 2026-12-26 (#29), after the twin moved to biot.** dyne removed the twin's files from its main branch
 (dyne#477); biot was exported from dyne `60671f2` (its `EXPORTED_FROM_DYNE.md`). At biot `bca5772` and dyne
-`2de05d4` (the v0.3.0 release commit):
+`2de05d4`:
 
 | Rule | Where it is now | Compared with the blob above |
 |---|---|---|

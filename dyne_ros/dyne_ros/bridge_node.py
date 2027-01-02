@@ -223,7 +223,7 @@ class BridgeNode(Node):
         s = self._radio_off_check(s)
         self.pub.publish(to_diagnostic_array([s], self.get_clock().now().to_msg()))
 
-    # A device can switch its radio off on purpose for an energy measurement (dyne v0.3.0, energy_radio). It
+    # A device can switch its radio off on purpose for an energy measurement (dyne from 2de05d4, energy_radio). It
     # announces it on its energy topic; the broker then sends its last will. That offline is shown as a warning.
     RADIO_OFF_MARGIN = 30.0
 
