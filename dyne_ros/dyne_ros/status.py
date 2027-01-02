@@ -4,7 +4,7 @@ Reads the JSON payloads that Dyne's device firmware publishes on
 
 - ``dyne/node/<id>/status`` (retained; ``state`` = online, configured, running, done, err, offline),
 - ``dyne/node/<id>/health`` (periodic: uptime, reset reason, heap, signal, clock), and
-- ``dyne/node/<id>/energy`` (energy measurement reports, from dyne v0.3.0),
+- ``dyne/node/<id>/energy`` (energy measurement reports, dyne from 2de05d4),
 
 as defined by the firmware at the Dyne commit in ``DYNE_COMMIT`` (``node-esp32/main/dyne_mqtt.c``, ``dyne_energy.c`` and
 ``dyne_ops.c``). The result is a plain :class:`DeviceStatus` that the ROS 2 node turns into a
@@ -140,14 +140,14 @@ def parse(topic: str, payload: bytes, keep_addresses: bool = False, prefix: str 
         message = state
         err = obj.get("err")
         if isinstance(err, str) and level == OK:
-            # since dyne v0.3.0 a running device can report a problem (e.g. "join_late") without leaving "running"
+            # from dyne 2de05d4 on, a running device can report a problem (e.g. "join_late") without leaving "running"
             level = WARN
             message = f"{state}; err: {err}"
     return DeviceStatus(device, kind, level, message, values)
 
 
 def _energy(device: int, obj: dict, values: list[tuple[str, str]]) -> DeviceStatus:
-    """dyne/node/<id>/energy (energy measurement, dyne node-esp32/main/dyne_energy.c, from v0.3.0)."""
+    """dyne/node/<id>/energy (energy measurement, dyne node-esp32/main/dyne_energy.c, from 2de05d4)."""
     radio = obj.get("radio")
     if obj.get("ok") is False:
         return DeviceStatus(device, "energy", WARN, f"refused: {obj.get('err', '')}", values)
