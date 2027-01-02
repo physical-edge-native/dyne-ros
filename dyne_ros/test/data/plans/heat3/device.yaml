@@ -1,0 +1,6 @@
+networks:
+  - {id: lan, kind: wired, devices: [desk, lab, shelf]}
+devices:
+  - {id: desk, class: cpu}
+  - {id: lab, class: cpu}
+  - {id: shelf, class: mcu, flops: 1000000000}
