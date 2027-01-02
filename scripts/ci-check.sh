@@ -36,6 +36,8 @@ macs=$(git ls-files -z | xargs -0 grep -IEoh '\b([0-9A-Fa-f]{2}:){5}[0-9A-Fa-f]{
 
 # The followed Dyne commit is a full hash.
 grep -qxE '[0-9a-f]{40}' DYNE_COMMIT || err "DYNE_COMMIT is not a 40-character commit hash"
+# The dyne commit the recorded plans come from.
+grep -qxE '[0-9a-f]{40}' dyne_ros/test/data/plans/DYNE_COMMIT || err "dyne_ros/test/data/plans/DYNE_COMMIT is not a 40-character commit hash"
 
 # Conversion tests that need neither ROS 2 nor a broker (ROS 2 tests run in the container job).
 PY=

@@ -2,6 +2,10 @@
 
 Generated, not written by hand; no devices or addresses of real machines.
 
+The dyne commit these plans come from is pinned in `DYNE_COMMIT` here (`bd61ae5`). It is separate from the
+repository's `DYNE_COMMIT`, which pins the devices' MQTT messages. The plan format is read as pena-meta's contract
+for `plan.json` version 1 says: check the version, ignore fields not known, never write the file.
+
 ## `heat3/`
 
 The heat example of dyne's guide (`docs/en/split-with-dyne.md`, the map with a microcontroller in place of the third
