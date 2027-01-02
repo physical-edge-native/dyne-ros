@@ -20,6 +20,7 @@ setup(
     entry_points={
         "console_scripts": [
             "bridge = dyne_ros.bridge_node:main",
+            "plan_monitor = dyne_ros.plan_monitor_node:main",
         ],
     },
 )

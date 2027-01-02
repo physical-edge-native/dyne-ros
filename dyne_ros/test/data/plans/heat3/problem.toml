@@ -1,0 +1,9 @@
+[problem]
+kind = "heat"
+grid = [16, 12]
+spacing = 0.1
+dt = 0.001
+steps = 1500
+
+[coefficients]
+alpha = 0.5
