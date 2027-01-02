@@ -147,5 +147,70 @@ def plan_statuses(plan: Plan) -> list[st.DeviceStatus]:
     return out
 
 
+def parse_devices(text: str) -> dict[str, int]:
+    """The ``devices`` parameter: which MQTT device number runs which plan device, e.g. ``desk=1,lab=2``.
+
+    The number of a board is a fact of the installation, not of the plan, so it is given here.
+    """
+    out: dict[str, int] = {}
+    for item in filter(None, (x.strip() for x in text.split(","))):
+        name, sep, number = item.partition("=")
+        name, number = name.strip(), number.strip()
+        if not sep or not name or not number.isdigit():
+            raise PlanError(f"devices: '{item}' is not <plan device>=<device number>")
+        if name in out:
+            raise PlanError(f"devices: '{name}' is given twice")
+        out[name] = int(number)
+    return out
+
+
+@dataclass(frozen=True)
+class DeviceState:
+    """What the bridge last published on /diagnostics for dyne/node/<number>."""
+
+    level: int
+    message: str
+    values: tuple[tuple[str, str], ...]
+
+
+STATE_KEYS = ("state", "idx", "step", "up_s", "crc32")
+
+
+def part_statuses(plan: Plan, devices: dict[str, int], states: dict[int, DeviceState]) -> list[st.DeviceStatus]:
+    """Each part's entry with the state of the device that runs it.
+
+    The crc32 a finished device reports is shown as reported; whether it is right is not judged here (an
+    expected value depends on the input and the number of steps, and is checked with dyne's own tools).
+    """
+    out = []
+    for p, base in zip(plan.parts, plan_statuses(plan)[1:]):
+        values = list(base.values)
+        number = devices.get(p.device)
+        if number is None:
+            out.append(st.DeviceStatus(p.id, "plan_part", st.WARN,
+                                       f"on {p.device}: {p.units} units; no device number given (devices:={p.device}=<n>)",
+                                       values))
+            continue
+        values.append(("device_number", str(number)))
+        state = states.get(number)
+        if state is None:
+            out.append(st.DeviceStatus(p.id, "plan_part", st.STALE,
+                                       f"on {p.device}: {p.units} units; no status from dyne/node/{number} yet", values))
+            continue
+        known = dict(state.values)
+        values += [(f"device.{k}", known[k]) for k in STATE_KEYS if k in known]
+        if "crc32" in known:
+            values.append(("reported_crc32", known["crc32"]))
+        out.append(st.DeviceStatus(p.id, "plan_part", state.level,
+                                   f"on {p.device}: {p.units} units; device {number}: {state.message}", values))
+    return out
+
+
+def unknown_devices(plan: Plan, devices: dict[str, int]) -> list[str]:
+    """Names in the devices parameter that the plan does not have."""
+    names = {p.device for p in plan.parts}
+    return sorted(n for n in devices if n not in names)
+
+
 def error_status(message: str) -> st.DeviceStatus:
     return st.DeviceStatus(-1, "plan", st.ERROR, message, [])

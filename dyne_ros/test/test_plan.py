@@ -72,5 +72,42 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(len(pl.parse_plan(json.dumps(good)).parts), 3)
 
 
+class DevicesTest(unittest.TestCase):
+    def test_parse(self):
+        self.assertEqual(pl.parse_devices("desk=1, lab=2,shelf=3"), {"desk": 1, "lab": 2, "shelf": 3})
+        self.assertEqual(pl.parse_devices(""), {})
+        for bad in ("desk", "desk=x", "=1", "desk=1,desk=2", "desk=-1"):
+            with self.assertRaises(pl.PlanError, msg=bad):
+                pl.parse_devices(bad)
+
+    def test_unknown(self):
+        p = pl.load_plan(HEAT3)
+        self.assertEqual(pl.unknown_devices(p, {"desk": 1, "kitchen": 9}), ["kitchen"])
+
+    def test_part_states(self):
+        p = pl.load_plan(HEAT3)
+        states = {
+            1: pl.DeviceState(st.OK, "running", (("state", "running"), ("idx", "0"), ("step", "500"), ("mac", "-"))),
+            3: pl.DeviceState(st.OK, "done", (("state", "done"), ("idx", "2"), ("crc32", "0xE834131E"))),
+        }
+        out = pl.part_statuses(p, {"desk": 1, "lab": 2, "shelf": 3}, states)
+        self.assertEqual([s.name for s in out], ["dyne/plan/part_0", "dyne/plan/part_1", "dyne/plan/part_2"])
+        self.assertEqual((out[0].level, out[0].message), (st.OK, "on desk: 99 units; device 1: running"))
+        v0 = dict(out[0].values)
+        self.assertEqual((v0["device_number"], v0["device.state"], v0["device.step"]), ("1", "running", "500"))
+        self.assertNotIn("device.mac", v0)  # only the state's own keys are copied
+        self.assertEqual((out[1].level, out[1].message), (st.STALE, "on lab: 83 units; no status from dyne/node/2 yet"))
+        v2 = dict(out[2].values)
+        self.assertEqual(v2["reported_crc32"], "0xE834131E")
+        self.assertNotIn("correct", out[2].message)  # reported, never judged
+        none = pl.part_statuses(p, {}, states)
+        self.assertTrue(all(s.level == st.WARN and "no device number given" in s.message for s in none))
+
+    def test_state_level_is_kept(self):
+        p = pl.load_plan(HEAT3)
+        out = pl.part_statuses(p, {"desk": 1}, {1: pl.DeviceState(st.ERROR, "offline (lwt)", ())})
+        self.assertEqual((out[0].level, out[0].message), (st.ERROR, "on desk: 99 units; device 1: offline (lwt)"))
+
+
 if __name__ == "__main__":
     unittest.main()
