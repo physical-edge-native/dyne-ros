@@ -47,7 +47,8 @@ class DeviceStatus:
     """One diagnostic entry for one device."""
 
     device: int
-    kind: str  # "status", "health", "energy", "sensor", "imu", or "room" (the assembled room shape; device is -1)
+    kind: str  # "status", "health", "energy", "sensor", "imu", "room" (the assembled room shape; device is -1),
+    # "plan" (a split plan; device is -1) or "plan_part" (device is the part's number)
     level: int
     message: str
     values: list[tuple[str, str]] = field(default_factory=list)
@@ -56,6 +57,10 @@ class DeviceStatus:
     def name(self) -> str:
         if self.kind == "room":
             return "dyne/room"
+        if self.kind == "plan":
+            return "dyne/plan"
+        if self.kind == "plan_part":
+            return f"dyne/plan/part_{self.device}"
         if self.kind == "status":
             return f"dyne/node/{self.device}"
         return f"dyne/node/{self.device}/{self.kind}"
@@ -64,6 +69,8 @@ class DeviceStatus:
     def hardware_id(self) -> str:
         if self.kind == "room":
             return "dyne-room"
+        if self.kind in ("plan", "plan_part"):
+            return "dyne-plan"
         return f"dyne-node-{self.device}"
 
 

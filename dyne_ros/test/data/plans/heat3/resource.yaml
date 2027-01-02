@@ -1,0 +1,66 @@
+version: 1
+revision: 1
+networks:
+  - id: lan
+    kind: wired
+    bandwidth_bps: 100000000
+    strength: 1
+    latency_s: 0.001
+    energy_j_per_bit: 0.000000001
+    devices: [desk, lab, shelf]
+    defaulted: [bandwidth_bps, strength, latency_s, energy_j_per_bit]
+    observed_strength: null
+    effective_bps: 100000000
+devices:
+  - id: desk
+    class: cpu
+    flops: 10000000000
+    memory_bytes: 4294967296
+    fpu: true
+    numeric: f64
+    pos: null
+    zone: null
+    sensors: []
+    location: site
+    defaulted: [flops, memory_bytes, fpu, numeric, sensors, location]
+    observed: {alive: true, last_heartbeat_s: null, pos: null, zone: null}
+    networks: [lan]
+  - id: lab
+    class: cpu
+    flops: 10000000000
+    memory_bytes: 4294967296
+    fpu: true
+    numeric: f64
+    pos: null
+    zone: null
+    sensors: []
+    location: site
+    defaulted: [flops, memory_bytes, fpu, numeric, sensors, location]
+    observed: {alive: true, last_heartbeat_s: null, pos: null, zone: null}
+    networks: [lan]
+  - id: shelf
+    class: mcu
+    flops: 1000000000
+    memory_bytes: 262144
+    fpu: false
+    numeric: f64
+    pos: null
+    zone: null
+    sensors: []
+    location: site
+    defaulted: [memory_bytes, fpu, numeric, sensors, location]
+    observed: {alive: true, last_heartbeat_s: null, pos: null, zone: null}
+    networks: [lan]
+direct:
+  - {a: desk, b: lab, network: lan}
+  - {a: desk, b: shelf, network: lan}
+  - {a: lab, b: shelf, network: lan}
+bridges: []
+paths:
+  - {a: desk, b: lab, hops: 1, devices: [desk, lab], networks: [lan]}
+  - {a: desk, b: shelf, hops: 1, devices: [desk, shelf], networks: [lan]}
+  - {a: lab, b: shelf, hops: 1, devices: [lab, shelf], networks: [lan]}
+cloud_paths:
+  - {device: desk, cloud: null, hops: null, devices: [], networks: []}
+  - {device: lab, cloud: null, hops: null, devices: [], networks: []}
+  - {device: shelf, cloud: null, hops: null, devices: [], networks: []}
